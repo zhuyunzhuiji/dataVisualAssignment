@@ -45,8 +45,8 @@ stock-vis-designer/
 ## 三、页面打开时发生什么
 
 1. 按 `<body data-role>` 确定角色，**不问"你是谁"**；
-2. `loadRules()` 逐个 fetch `../references/` 下 7 个 md，按 `/^###\s*(R\d\d)/` 切条、抽五字段，校验编号 / 出处 / 自查关键词 / 五字段，结果写进 `#rulebar` 状态条；
-3. `loadRoleConfig()` fetch `roles/version.md` 与 `roles/<角色>.md`，覆盖引擎默认常量，状态条追加「角色配置：fetch（某某.md + version.md）」证据；
+2. `loadRules()` 逐个 fetch `../references/` 下 7 个 md，按 `/^###\s*(R\d\d)/` 切条、抽五字段，校验编号 / 出处 / 自查关键词 / 五字段，结果写进 `#rulebar` 状态条节点（该节点隐藏，排错时用 Console 读）；
+3. `loadRoleConfig()` fetch `roles/version.md` 与 `roles/<角色>.md`，覆盖引擎默认常量，状态条节点追加「角色配置：fetch（某某.md + version.md）」证据；
 4. `loadData()` fetch `../data.json`，字段契约检查，页脚标注来源与获取时间；
 5. `cacheEcharts()` 后台预取 ECharts 库源码存内存，供导出内联（不阻塞对话）。
 
@@ -100,14 +100,14 @@ stock-vis-designer/
 
 **共 32 条**（≥ 作业要求的 20 条；编号 R01–R33 连续缺一条，该条已整条移除）。每条为纯文本块，字段固定 `### R##｜名称` / `条件：` / `做法：` / `理由：` / `出处：` / `自查：`。
 
-- `自查：` 第一个词是**受控关键词**，引擎 `CHK_KEYWORDS` 表逐项比对，状态条显示「自查关键词 N/N 受控」；其后标注 `(auto/闸门)`＝selfCheck 硬检查、`(auto/视图数据层)`＝前端选图/缺数据占位时执行、`(model)`＝模型生成时自查并在理由卡声明。
+- `自查：` 第一个词是**受控关键词**，引擎 `CHK_KEYWORDS` 表逐项比对，状态条节点记录「自查关键词 N/N 受控」；其后标注 `(auto/闸门)`＝selfCheck 硬检查、`(auto/视图数据层)`＝前端选图/缺数据占位时执行、`(model)`＝模型生成时自查并在理由卡声明。
 - 缺号校验按期望的 32 个编号做；改规则只需用文本编辑器改对应 md → 保存 → HTTP 刷新页面即生效，**md 是唯一来源，引擎内不保留副本**。
 - 规则文本由 `ruleText()` 原样拼进 SYSTEM，模型按 R 编号引用；理由卡的「理由（R编号+出处）」由 `ruleRefs()` 查 `RULES` 生成，不会引用不存在的编号。
 - 红绿色觉缺陷可读性由 **R14**（红涨绿跌 + ▲▼ 符号冗余编码）承担；系统不设色觉模拟检验条目，也未执行过 Deuteranopia/Protanopia 模拟，报告中不得声称通过该项检查。
 
 ## 七、角色配置层（5 份 md）
 
-`output/roles/version.md` 是**全局唯一版本来源**：版本号、修改时间、横幅说明、市场清单、个股专属、市场触发词、个股范围词、个股禁入视图。升版本只改这一份，4 个 HTML 通过 `renderVersionBar()` 自动套用到横幅、状态条与理由卡自查行。
+`output/roles/version.md` 是**全局唯一版本来源**：版本号、修改时间、横幅说明、市场清单、个股专属、市场触发词、个股范围词、个股禁入视图。升版本只改这一份，4 个 HTML 通过 `renderVersionBar()` 自动套用到横幅节点、状态条节点与理由卡自查行。**页面顶部只保留 Agent 标题**，横幅与状态条节点在页面隐藏（引擎仍写入，出错红框照常显示），排错用 `F12 → Console` 读 `#rulebar` 文本。
 
 4 份角色 md 统一为「键：值」或「- 列表行」两种行格式，无标题层级、无字号与大小写区分，键序完全一致：
 
@@ -188,7 +188,7 @@ stock-vis-designer/
 python -m http.server 8000
 ```
 
-打开 `http://localhost:8000/output/01_券商.html`（或另三个角色页）。状态条应显示 `✅ 规则库来源：fetch ｜ 共 32 条 ｜ 32 条编号齐全（R16 已移除）｜ 出处齐全 ｜ 自查关键词 32/32 受控 ｜ 五字段齐全` 与 `角色配置：fetch（某某.md + version.md）`。
+打开 `http://localhost:8000/output/01_券商.html`（或另三个角色页）。页面顶部应只显示 `📊 股票可视化设计 Agent — <角色>` 标题与角色切换栏；`F12 → Console` 执行 `document.getElementById('rulebar').textContent` 应读到 `✅ 规则库来源：fetch ｜ 共 32 条 ｜ 32 条编号齐全（R16 已移除）｜ 出处齐全 ｜ 自查关键词 32/32 受控 ｜ 五字段齐全` 与 `角色配置：fetch（某某.md + version.md）`。
 
 **在线部署**：整个 `stock-vis-designer/` 目录推到公开仓库，开 GitHub Pages（`main` / `/ (root)`），四角色页链接为 `/stock-vis-designer/output/0X_角色.html`。纯静态、无需后端。仓库根另有一份 `index.html` 导航页（不属于 18 项运行包）；首页 `index.html` 版本号按约定留到最终统一修改。
 
@@ -223,8 +223,8 @@ python -m http.server 8000
 ## 十四、验收判据
 
 ```
-✅ 横幅：版本 2.23 ｜ 修改时间 2026-12-30 03:36 CST
-✅ 状态条：共 32 条 ｜ 32 条编号齐全（R16 已移除）｜ 自查关键词 32/32 受控 ｜ 角色配置：fetch
+✅ 页面顶部只保留 Agent 标题，横幅与状态条不展示（出错红框仍显示）
+✅ Console 读 #rulebar：共 32 条 ｜ 32 条编号齐全（R16 已移除）｜ 自查关键词 32/32 受控 ｜ 角色配置：fetch
 ✅ 同一句详细输入跑四角色：每页 5 张、每图 ≥3 类 Yi、1 组 2 张联动、
    任意两角色至少 2 张视图不同
 ✅ 导出聊天记录：对话态与导出态逐张视图宽高一致、ECharts 内联、视图仍可操作
