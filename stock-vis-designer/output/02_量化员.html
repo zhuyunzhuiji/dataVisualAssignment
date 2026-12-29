@@ -235,20 +235,22 @@
   body[data-role="retail"] .chartwrap{max-width:88%}
   /* 2.21：默认图高统一 420；场景确认后由 #scene-override 按需求改高度（见 applyUserSpecScene） */
   .chartbox{height:420px}
+
+  /* 页面顶部只保留 Agent 标题，不展示关于 Agent 的详情元信息；错误提示仍可见 */
+  #buildbar,#rulebar,header .sub,.landing-tip{display:none!important}
+  #rulebar.err{display:block!important}
 </style>
 </head>
 <body class="landing" data-role="quant">
-<div id="buildbar">版本 2.21 ｜ 修改时间 2026-12-30 01:50 CST ｜ 默认同宽 · 场景只调图高 · 导出原装视图 <span>版本号与修改时间来自 roles/version.md</span></div>
+<div id="buildbar"></div>
 <header>
   <h1>📊 股票可视化设计 Agent — <span id="hRole">财经记者</span></h1>
-  <div class="sub">对话式 · 多视图联动 · 每图附设计理由卡 ｜ 模型：deepseek-chat（api.deepseek.com 浏览器直连）｜ 数字只来自 ../data.json，不编造</div>
-  <div class="landing-tip">开始提问后，我会从 4 句固定问句里挑 3 句、一句一问；角色已由本页面判定。确认需求后才出图。</div>
 </header>
 <div class="rolebar">
   切换角色界面： <a href="01_券商.html">券商</a> <a href="02_量化员.html">量化员</a> <a href="03_股民.html">股民</a> <a href="04_财经记者.html">财经记者</a>（当前：<b id="curRole">财经记者</b>）
 </div>
 <!-- ★新增：状态条——答辩现场看这里。绿=实时fetch成功；红=失败且不回退 -->
-<div id="rulebar">⏳ 正在读取 <b>../data.json</b> 与 <b>../references/ 7 个 md</b> …</div>
+<div id="rulebar"></div>
 
 <!-- 首次设置：只填 DeepSeek 一个 Key，配置存 localStorage，不写进源码（原样保留） -->
 <div class="setup" id="setup">
