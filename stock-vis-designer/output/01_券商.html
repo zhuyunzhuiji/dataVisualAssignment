@@ -237,7 +237,7 @@
 </style>
 </head>
 <body class="landing" data-role="broker">
-<div id="buildbar">版本 2.18 ｜ 修改时间 2026-12-30 00:56 CST ｜ 公告注释不压图 · 顶区按注释行数自适应 · 点名视图 pinned 保护 <span>版本号与修改时间来自 roles/version.md</span></div>
+<div id="buildbar">版本 2.19 ｜ 修改时间 2026-12-30 01:16 CST ｜ 常规 5 张 · 角色体现配额 2 张 · 用户命令优先 <span>版本号与修改时间来自 roles/version.md</span></div>
 <header>
   <h1>📊 股票可视化设计 Agent — <span id="hRole">财经记者</span></h1>
   <div class="sub">对话式 · 多视图联动 · 每图附设计理由卡 ｜ 模型：deepseek-chat（api.deepseek.com 浏览器直连）｜ 数字只来自 ../data.json，不编造</div>
@@ -391,6 +391,9 @@ async function loadRoleConfig(){
     ROLE_TENDENCY = Array.isArray(c['倾向视图']) ? c['倾向视图'] :
       (!Array.isArray(c['倾向视图'])&&c['倾向视图'] ? csv(c['倾向视图']) : ROLE_OBJ.views.slice());
     ROLE_STOCK_FIELD = c['个股分组字段'] ? String(c['个股分组字段']) : null;
+    // ★2.19：角色体现配额（结构性名额，2 张），不再是"补空缺的权重"
+    ROLE_QUOTA = Array.isArray(c['个股体现视图']) ? c['个股体现视图'] :
+      (!Array.isArray(c['个股体现视图'])&&c['个股体现视图'] ? csv(c['个股体现视图']) : []);
     BASE_LINK_GROUPS = null;
     if(Array.isArray(c['联动组'])&&c['联动组'].length){
       DATE_LINK_GROUPS=c['联动组'].map(x=>{const a=String(x).split('|').map(y=>y.trim());
@@ -650,7 +653,11 @@ function marketTitle(v){
   if(k==='nav_drawdown'){ const pfx='等权 6 只组合'; return t.includes(pfx)?t:pfx+'｜'+t; }
   if(k==='flow_timeseries'){ const pfx='个股主力净流入'; return t.includes(pfx)?t:pfx+'｜'+t; }
   if(k==='intraday_line'){ const st=(DATA&&DATA.stock)||{};
-    const pfx=(st.name||'个股')+'('+(st.code||'')+')·5分钟'; return t.includes(pfx)?t:pfx+'｜'+t; }
+    const pfx=(st.name||'个股')+'('+(st.code||'')+')·5分钟';
+    if(t.includes(pfx)) return t;
+    // 2.19：638 行已加过「名称(代码)｜」，先剥掉再加「·5分钟｜」，避免标题前缀重复成两段
+    const nm=(st.name||'个股')+'('+(st.code||'')+')｜';
+    return pfx+'｜'+t.replace(nm,''); }
   return t;
 }
 const DUAL_GRID=['candlestick_volume','ann_overlay','nav_drawdown'];  // 2.17：上下双 grid / 小多图，需保底高度
@@ -1292,7 +1299,9 @@ scatter_vol_chg｜anomaly_rank｜return_hist｜drawdown_line
 index_amount（指数成交额）｜corr_heatmap（6 只标的日收益相关矩阵）｜ann_overlay（K线+公告日期标注）｜event_timeline（新闻事件时间线）
 factor_panel（6 只×59 日多因子面板）｜nav_drawdown（等权组合净值+回撤，上下小多图）｜flow_timeseries（个股主力净流入 130 日+近5日均）｜intraday_line（5 分钟收盘价 2064 根，不复权）
 选视图时优先本角色建议视图；任一视图数据槽缺失时前端会显示 R22 占位框而不是空图。
-本角色默认建议视图：${ROLE_OBJ.views.join(' / ')}。用户另有要求时以用户为准。
+ 本角色默认建议视图：${ROLE_OBJ.views.join(' / ')}。用户另有要求时以用户为准。
+ ★常规一轮输出 5 张：主视图固定 3 张（用户点名视图 + 前端 extra【本角色体现方式】给出的 2 张），
+   再加 1 组概览/详情联动 2 张；模型自选的额外补图不会覆盖这份名单，确认句不得承诺名单外的图。
 
 【字段契约：source 与 yField 只能用下面这些值，禁止作业一旧字段名】
 · source 允许：DATA.stock｜DATA.industries｜DATA.index｜DATA.breadth｜DATA.flow｜DATA.stocks｜DATA.events
@@ -1643,7 +1652,7 @@ function renderViews(list, isFirst, checked){
     opt.title.text=v.title||opt.title.text||(DEFAULT_TITLES[v.view]||'视图');
     // 2.17：subtext 分行写，窗口/粒度文案只出现一次，避免长串与标题、图例、工具箱抢顶部空间
     const noteParts=[CHART_NOTE[v.view]||'数据来源 ../data.json'];
-    if(userSpec.windowText&&!v._dateSpec) noteParts.push(userSpec.windowText+(userSpec.granularity==='day'?' · 按交易日':' · 5分钟'));
+    if(userSpec.windowText&&!v._dateSpec&&v.view!=='intraday_line') noteParts.push(userSpec.windowText+(userSpec.granularity==='day'?' · 按交易日':' · 5分钟'));  // 2.19：5分钟日内细节图不套交易日窗文案
     if(v._dateSpec) noteParts.push('标题组 组 '+v._dateSpec.group+'，按'+(v._dateSpec.bucket==='week'?'周':'月')+'分组'+
       (v.linkRole==='overview'?'，概览：代表日（点蓝点看该桶明细）':'，详情：逐日全量'));
     else if(v.linkRole==='overview') noteParts.push('概览：部分数据');
@@ -1786,6 +1795,7 @@ async function send(){
            'views=[]、decision=""、userIntent=""；不要表格、不要规则编号、不要标题腔。';
   }
   const brief=userSpecBrief(); if(brief) extra+='\n\n'+brief;
+  const qb=quotaBrief(); if(qb) extra+='\n\n'+qb;
   history.push({role:"user",content:t+extra});
   const loading=addBubble('<span class="spin"></span> Agent 正在按工作流：①识别→②任务抽象→③④编码/交互→⑥自查 …','ai',true);
   try{
@@ -1831,7 +1841,7 @@ function parseVis(txt){
    · 角色画像只决定"怎么画"（补图倾向、编码、交互、密度、叙事、日期分组字段）。
    ========================================================================== */
 let userSpec={pinned:[],scope:'',name:'',ticker:'',timeSpan:0,windowText:'',granularity:'',scene:'',pro:''};
-let BASE_LINK_GROUPS=null, ROLE_STOCK_FIELD=null, ROLE_TENDENCY=null;
+let BASE_LINK_GROUPS=null, ROLE_STOCK_FIELD=null, ROLE_TENDENCY=null, ROLE_QUOTA=null;
 let STOCK_RANGE_WORDS=['宁德时代','300750','这只票','这只股票','该股','个股','单只','自选股'];
 let STOCK_FORBID=['industry_treemap','industry_bar','fund_flow_bar','breadth_pie','index_line','index_amount','anomaly_rank','corr_heatmap','factor_panel','nav_drawdown'];
 const PIN_WORDS=[
@@ -1855,6 +1865,8 @@ function showUserSpecNote(){
   if(userSpec.scene==='phone') b.push('场景：手机');
   if(userSpec.pro==='plain') b.push('术语：讲浅');
   if(userSpec.pinned.length) b.push('点名视图：'+userSpec.pinned.length+' 张');
+  // ★2.19：状态条给出角色体现配额证据（配额属角色层，不混进 userSpecBrief 的"用户命令固化"）
+  const qk=quotaKeys(); if(qk.length) b.push('角色体现：'+qk.length+' 张（'+qk.join('/')+'）');
   bar.innerHTML=bar.innerHTML.replace(/\s*｜\s*<span[^>]*id="userSpecNote"[\s\S]*?<\/span>/,'');
   if(b.length) bar.innerHTML+=' ｜ <span style="color:#1e8449" id="userSpecNote">用户命令：'+escapeHtml(b.join(' · '))+'</span>';
 }
@@ -1903,13 +1915,20 @@ function absorbUserSpec(t){
   if(userSpec.pro==='plain') ROLE_DEFAULT_PRO[ROLE_KEY]='用最浅的话讲，不堆术语，K线/成交量等基础词顺手解释';
   applyUserSpecScene(); applyLinkScope(); showUserSpecNote();
 }
-/* 候选优先序：① 用户点名 ② 角色倾向（一份权重，非硬清单） ③ 注册表；范围冲突的剔除 */
+/* ★2.19 角色体现配额：只在个股范围生效，与用户命令/范围冲突的键先剔掉 */
+function quotaKeys(){
+  if(marketForced||userSpec.scope!=='stock'||!ROLE_QUOTA) return [];
+  return (ROLE_QUOTA||[]).filter(k=>VIEW_REGISTRY[k]&&VIEW_REGISTRY[k].needs.every(slotOK)
+    &&!(userSpec.scope==='stock'&&STOCK_FORBID.includes(k))&&!userSpec.pinned.includes(k));
+}
+/* 候选优先序：① 用户点名 ② 角色体现配额 ③ 角色倾向（权重） ④ 注册表；范围冲突的剔除 */
 function candidateOrder(){
   const out=[];
   const push=k=>{ if(k&&VIEW_REGISTRY[k]&&!out.includes(k)&&VIEW_REGISTRY[k].needs.every(slotOK)
                    &&!(marketForced&&STOCK_ONLY.includes(k))
                    &&!(userSpec.scope==='stock'&&!marketForced&&STOCK_FORBID.includes(k))) out.push(k); };
   (userSpec.pinned||[]).forEach(push);
+  quotaKeys().forEach(push);
   ((ROLE_TENDENCY||ROLE_OBJ.views)||[]).forEach(push);
   Object.keys(VIEW_REGISTRY).forEach(push);
   return out;
@@ -1917,7 +1936,7 @@ function candidateOrder(){
 function pinnedOf(v){ return !!(v&&(v._pinned||userSpec.pinned.includes(v.view))); }
 /* 时间窗落地：近半年等按交易日切初始可见窗口，dataZoom 仍可拉回全量（R25 不破坏） */
 function applyUserWindow(opt,v){
-  if(!opt||!userSpec.timeSpan||v&&v._dateSpec) return opt;
+  if(!opt||!userSpec.timeSpan||(v&&v._dateSpec)||(v&&v.view==='intraday_line')) return opt;
   const xa=opt.xAxis&&(Array.isArray(opt.xAxis)?opt.xAxis[0]:opt.xAxis);
   const arr=xa&&xa.type==='category'&&Array.isArray(xa.data)?xa.data:null;
   if(!arr||arr.length<2) return opt;
@@ -1937,6 +1956,15 @@ function userSpecBrief(){
   if(userSpec.pro==='plain') b.push('专业程度=术语讲浅');
   return b.length?'【本轮用户命令固化（前端按需解析，最高优先级）】\n'+b.join('；')+
     '\n角色画像只在上述命令与引擎硬下限之外的剩余自由度里决定"怎么画"（补图倾向/编码/交互/密度/叙事/分组字段），不得决定"看什么数据"。':'';
+}
+/* ★2.19：人话确认句必须与实际出图一致——把角色体现配额告诉模型 */
+function quotaBrief(){
+  const q=quotaKeys(); if(!q.length) return '';
+  return '【本角色体现方式（前端固定，最终出图以这份名单为准）】\n'+
+    '当前角色='+ROLE_OBJ.label+'；本轮常规共 5 张图：用户点名视图 1 张 + 本角色体现视图 '+
+    q.length+' 张（'+q.map(k=>DEFAULT_TITLES[k]||k).join('、')+'）+ 1 组概览/详情联动 2 张。\n'+
+    '人话确认句里若要提补图，只能按这 '+q.length+' 张用大白话描述，不要承诺别的图、'+
+    '不要写规则编号；用户点头后前端会严格按这份名单出图。';
 }
 function scopeIssues(views){
   if(!marketForced){
@@ -2110,15 +2138,21 @@ function ensureLinkGroup(views){
     });
     base=market.concat(ordinary.filter(v=>!MARKET_VIEWS.includes(v.view)).slice(0,Math.max(0,5-market.length)));
   }else{
-    // 其余情况：pinned 首位 → 角色倾向序（只作权重）→ 注册表序，补足 5 张
-    base=ordinary.slice().sort((a,b)=>(pinnedOf(b)?1:0)-(pinnedOf(a)?1:0));
+    // ★2.19：常规一轮 5 张 = 主视图 3 张（用户点名 pinned + 本角色体现配额 2 张）
+    //        + 至少 1 组概览/详情联动 2 张。配额是结构性名额，模型自选不再把名额占满，
+    //        因此四个角色两两至少有 2 张主视图不同（配额池互不重叠）。
+    const qk=quotaKeys();
+    let keep=ordinary.filter(v=>pinnedOf(v)||qk.includes(v.view));
+    qk.forEach(k=>{
+      if(!keep.some(v=>v.view===k)&&VIEW_REGISTRY[k]&&VIEW_REGISTRY[k].needs.every(slotOK))
+        keep.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null});
+    });
+    keep.forEach(v=>{ if(pinned.includes(v.view)) v._pinned=true; });
     for(const k of candidateOrder()){
-      if(base.length>=5) break;
-      if(!base.some(v=>v.view===k)) base.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null,
-        _pinned:pinned.includes(k)});
+      if(keep.length>=3) break;
+      if(!keep.some(v=>v.view===k)) keep.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null});
     }
-    base.sort((a,b)=>(pinnedOf(b)?1:0)-(pinnedOf(a)?1:0));   // pinned 稳居首位
-    base=base.slice(0,5);
+    base=keep.sort((a,b)=>(pinnedOf(b)?1:0)-(pinnedOf(a)?1:0)).slice(0,3);
   }
   const existing=views.filter(v=>v._dateSpec);
   const have=new Set(existing.map(v=>v._dateSpec.group));
@@ -2191,6 +2225,7 @@ async function generateChecked(views){
     const feedback='【阶段⑥自查未通过 → 回到第③步重新生成（第 '+round+' 轮，直到全部通过）】\n'+
       allHits.map((x,i)=>(i+1)+'. '+x).join('\n')+
       (userSpec.pinned.length?'\n【用户点名视图必须保留且排首位，不得用角色默认视图替换：'+userSpec.pinned.join('、')+'】':'')+
+       (quotaKeys().length?'\n【本角色体现视图为结构性名额，必须保留、不得替换成别的视图：'+quotaKeys().map(k=>DEFAULT_TITLES[k]||k).join('、')+'】':'')+
       '\n请重新输出一个 ```vis 代码块：只修正/替换上述未通过的视图，输出 views（≥3），'+
       'source 与 yField 只能用 SYSTEM 白名单值（或省略让前端用默认），标题禁情绪词，'+
       '相关类视图在 reasonCard.hides 写「相关≠因果」；'+scopeHint+
@@ -2282,7 +2317,7 @@ window.StockVis={ROLES:KIT,VIEW_REGISTRY,DEFAULT_TITLES,CHK_KEYWORDS,exportChat,
   views:()=>viewSnapshots.slice(),
   config:()=>({version:VERSION,modified:MODIFIED_AT,from:CFG_FROM,roleFile:CFG_ROLE_FILE,
     roleKey:ROLE_KEY,ask1:ASK_BANK.slice(),ask2:ASK_FOLLOWUP.slice(),views:(ROLE_OBJ.views||[]).slice(),
-    linkGroups:DATE_LINK_GROUPS.slice(),titles:{...TITLE_PREFIX},marketForced}),
+    linkGroups:DATE_LINK_GROUPS.slice(),titles:{...TITLE_PREFIX},marketForced,quota:quotaKeys()}),
   buildOption,normalizeSpec,selfCheck,isR22,checkAll,generateChecked,ensureLinkGroup,callModel,parseVis,
   LINK_GROUP,LINK_NOTE,CHART_NOTE,linkIssues,
   makeSystem,buildFacts,renderViews,
