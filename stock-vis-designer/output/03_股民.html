@@ -343,7 +343,7 @@ renderVersionBar();
    0b. 角色配置外置（2.7）：每个角色一份 md + 全局 version.md
    ----------------------------------------------------------------------------
    页面按 <body data-role> 只 fetch 自己那份，和 7 个规则 md 分通道：
-   规则 md → 33 条解析管线（编号/五字段/自查关键词契约不动）；
+   规则 md → 32 条解析管线（编号/五字段/自查关键词契约不动）；
    角色 md → 纯配置：轮1/轮2 问句、默认视图、联动组、标题前缀、专业程度默认值。
    md 是文本配置，引擎能力（绘图/自查/状态机/一对多联动）仍在 html 内。
    ★失败时明确红框报错，不静默回退内置表（路线B）。
@@ -431,7 +431,7 @@ const RULE_FILES = [
   {f:'task-abstraction', t:'任务与数据抽象', ids:'R01–R05'},
   {f:'encoding',         t:'视觉编码',       ids:'R06,R07,R11,R12'},
   {f:'perception',       t:'感知',           ids:'R08–R10'},
-  {f:'color',            t:'颜色',           ids:'R13–R16'},
+  {f:'color',            t:'颜色',           ids:'R13–R15'},
   {f:'dark-patterns',    t:'误导式展示自查', ids:'R17–R24'},
   {f:'interaction',      t:'交互',           ids:'R25–R29'},
   {f:'narrative',        t:'叙事',           ids:'R30–R33'}
@@ -440,7 +440,7 @@ const CHK_KEYWORDS = [
   'fieldType','taskClass','whatWhyHow','confirmFirst','distType',          // R01–R05
   'channelRank','partToWhole','kline','corr',                              // R06,R07,R11,R12
   'areaUnder','preattentive','gestalt',                                    // R08–R10
-  'catPalette','redGreen','seqDivPalette','colorblind',                    // R13–R16
+  'catPalette','redGreen','seqDivPalette',                                // R13–R15
   'zeroBaseline','truncatedAxis','logAxis','aspect45','dualAxis',          // R17–R24
   'noFabricate','noEmotionWord','noFalseCorr',
   'overviewFirst','brushing','threeIntents','execGap','evalGap',           // R25–R29
@@ -488,7 +488,8 @@ async function loadRules(){
       '<code>http://localhost:8000/output/04_财经记者.html</code> 打开，并确认 references/ 下 7 个 md 存在。';
     return false;
   }
-  const miss=[]; for(let i=1;i<=33;i++){const id='R'+String(i).padStart(2,'0'); if(!RULES.some(x=>x.id===id))miss.push(id);}
+  const EXPECTED_IDS=[]; for(let i=1;i<=33;i++){const id='R'+String(i).padStart(2,'0'); if(id!=='R16')EXPECTED_IDS.push(id);}
+  const miss=EXPECTED_IDS.filter(id=>!RULES.some(x=>x.id===id));
   const noSrc=RULES.filter(x=>!x.src).map(x=>x.id);
   const badChk=RULES.filter(x=>!CHK_KEYWORDS.includes((x.chk||'').split(/\s+/)[0])).map(x=>x.id+':'+((x.chk||'空').split(/\s+/)[0]));
   const badFields=RULES.filter(x=>!x.cond||!x.how||!x.why||!x.src||!x.chk).map(x=>x.id);
@@ -497,10 +498,10 @@ async function loadRules(){
   bar.className=bad?'err':'';
   bar.innerHTML=(bad?'⚠️ ':'✅ ')+
     '规则库来源：<b>'+RULES_FROM+'（运行时逐条解析 references/ 7 个 md）</b> ｜ 共 <b>'+RULES.length+'</b> 条'+
-    (miss.length?' ｜ <span style="color:#c0392b">缺号 '+miss.join(',')+'</span>':' ｜ R01–R33 齐全')+
+    (miss.length?' ｜ <span style="color:#c0392b">缺号 '+miss.join(',')+'</span>':' ｜ 32 条编号齐全（R16 已移除）')+
     (noSrc.length?' ｜ <span style="color:#c0392b">缺出处 '+noSrc.join(',')+'</span>':' ｜ 出处齐全')+
     (errs.length?' ｜ <span style="color:#c0392b">失败: '+escapeHtml(errs.join(','))+'</span>':'')+
-    (badChk.length?' ｜ <span style="color:#c0392b">自查关键词未受控 '+badChk.join(',')+'</span>':' ｜ 自查关键词 33/33 受控')+
+    (badChk.length?' ｜ <span style="color:#c0392b">自查关键词未受控 '+badChk.join(',')+'</span>':' ｜ 自查关键词 '+RULES.length+'/'+RULES.length+' 受控')+
     (badFields.length?' ｜ <span style="color:#c0392b">五字段缺失 '+badFields.join(',')+'</span>':' ｜ 五字段齐全')+
     ' ｜ <span style="color:#1e8449">'+VERSION_TEXT+'</span>';
   return true;   // 命中问题只标红提示，不静默回退、不丢规则
@@ -1236,13 +1237,13 @@ function selfCheck(v,opt){
 }
 
 /* ============================================================================
-   6. SYSTEM 提示词：规则段由 RULES 实时替换（不再写死 33 条摘要）
+   6. SYSTEM 提示词：规则段由 RULES 实时替换（不再写死 32 条摘要）
    ========================================================================== */
 function makeSystem(){
   return `你是"股票可视化设计 Agent"，当前服务对象=【${ROLE}】。
 严格遵守下面这份规则库（每条 5 字段：编号｜名称｜条件｜做法｜理由｜出处｜自查）。
 这份规则是页面运行时从 ../references/ 的 7 个 .md 原文逐条解析出来的，共 ${RULES.length} 条：
-———— 规则库开始（R01–R33，来源：${RULES_FROM}） ————
+———— 规则库开始（32 条，来源：${RULES_FROM}） ————
 ${ruleText()}
 ———— 规则库结束 ————
 
@@ -1283,7 +1284,7 @@ ${ruleText()}
 【最高优先级：用户命令优先于角色默认与模型自选】
 优先级严格三级，不并列：
 ①【用户显式需求】定范围、点名视图、时间跨度、粒度、使用场景、专业程度——唯一硬来源；
-②【引擎硬下限】≥3 视图、1 组 2 张日期分组联动、33 条规则自查、不编造数字；
+②【引擎硬下限】≥3 视图、1 组 2 张日期分组联动、32 条规则自查、不编造数字；
 ③【角色画像】只在 ①② 划完后的剩余自由度里给趋势：补图倾向、编码方式、交互意图、
   信息密度、叙事口吻、日期分组字段与 bucket。角色画像【不】决定"能看什么数据"。
 · 用户点名个股（例如"宁德时代(300750)的日K线…数据范围就是这只票"）→ 只输出该个股相关视图，
