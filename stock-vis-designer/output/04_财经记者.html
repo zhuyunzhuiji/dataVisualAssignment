@@ -211,33 +211,34 @@
 <!-- 角色布局差异（同一段 CSS 插入 4 页，靠 body[data-role] 自动分流；引擎零改动） -->
 <style>
   /* 券商：盯盘大屏（整体市场视角，SKILL 第五节） */
-  body[data-role="broker"] #chat{max-width:1400px}
   body[data-role="broker"] .chartwrap{max-width:94%}
-  body[data-role="broker"] .chartbox{height:420px}
-  body[data-role="broker"] #bar{max-width:1400px}
   body[data-role="broker"] header .sub{font-size:13px}
   /* 量化研究员：桌面研报、可导出（toolbox 已含 saveAsImage / dataView） */
-  body[data-role="quant"] #chat{max-width:1200px}
-  body[data-role="quant"] .chartbox{height:380px}
-  body[data-role="quant"] #bar{max-width:1200px}
   /* 普通股民：手机竖屏、马提尼杯（结论先行、少术语） */
-  body[data-role="retail"] #chat{max-width:480px;padding:12px 10px 120px}
-  body[data-role="retail"] .chartwrap{max-width:100%}
-  body[data-role="retail"] .chartbox{height:280px}
-  body[data-role="retail"] #bar{max-width:480px}
   body[data-role="retail"] .bubble{max-width:94%;font-size:13px}
   body[data-role="retail"] header h1{font-size:16px}
   body[data-role="retail"] .reason{font-size:11.5px}
   body[data-role="retail"].landing header h1{font-size:21px}
   /* 财经记者：scrollytelling 叙事（R30/R31） */
-  body[data-role="reporter"] #chat{max-width:880px}
-  body[data-role="reporter"] .chartbox{height:400px}
   /* 2.17：双 grid 视图保底，场景覆盖图高时也不得压扁 K线+成交量副图 */
   .chartbox.dual-grid{min-height:420px}
+  /* ★2.21：四角色、所有视口默认同一对话宽度，场景需求只改视图高度，不改宽度。
+     角色差异只由视图配额、编码、交互意图、信息密度、叙事、联动分组字段承担。
+     放在最后，覆盖上面按角色写的静态 max-width；min(92vw,1600px) 本身响应式，
+     小屏自动收窄，无需媒体查询分流。导出查看态复制同一套 CSS 且保留 #chat 容器。 */
+  #chat,body.chatting #bar,.src{max-width:min(92vw,1600px);margin-left:auto;margin-right:auto}
+  body[data-role="broker"] #chat,body[data-role="quant"] #chat,
+  body[data-role="retail"] #chat,body[data-role="reporter"] #chat{max-width:min(92vw,1600px)}
+  body[data-role="broker"] #bar,body[data-role="quant"] #bar,
+  body[data-role="retail"] #bar,body[data-role="reporter"] #bar{max-width:min(92vw,1600px)}
+  #chat{padding:16px 14px 120px}
+  body[data-role="retail"] .chartwrap{max-width:88%}
+  /* 2.21：默认图高统一 420；场景确认后由 #scene-override 按需求改高度（见 applyUserSpecScene） */
+  .chartbox{height:420px}
 </style>
 </head>
 <body class="landing" data-role="reporter">
-<div id="buildbar">版本 2.19 ｜ 修改时间 2026-12-30 01:16 CST ｜ 常规 5 张 · 角色体现配额 2 张 · 用户命令优先 <span>版本号与修改时间来自 roles/version.md</span></div>
+<div id="buildbar">版本 2.21 ｜ 修改时间 2026-12-30 01:50 CST ｜ 默认同宽 · 场景只调图高 · 导出原装视图 <span>版本号与修改时间来自 roles/version.md</span></div>
 <header>
   <h1>📊 股票可视化设计 Agent — <span id="hRole">财经记者</span></h1>
   <div class="sub">对话式 · 多视图联动 · 每图附设计理由卡 ｜ 模型：deepseek-chat（api.deepseek.com 浏览器直连）｜ 数字只来自 ../data.json，不编造</div>
@@ -1430,7 +1431,10 @@ async function exportChat(){
   // 角色跳转在查看态里只留文字与高亮，不保留可点的导航
   const rolebar=grab('.rolebar').replace(/href="[^"]*"/g,'href="#"');
   const chat=document.getElementById('chat');
-  const body=grab('#buildbar')+grab('header')+rolebar+grab('#rulebar')+(chat?chat.innerHTML:'');
+  // ★2.21：保留 #chat 容器本身（outerHTML 而非 innerHTML），
+  //   让查看态沿用与对话态完全相同的盒模型：padding、max-width、chartwrap 百分比参照系、
+  //   chartbox 高度与 scene-override 全部原装，视图宽高逐像素一致。
+  const body=grab('#buildbar')+grab('header')+rolebar+grab('#rulebar')+(chat?chat.outerHTML:'');
   const nImg=viewSnapshots.filter(s=>s.img).length;
   const L=[];
   L.push('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">');
@@ -1439,8 +1443,9 @@ async function exportChat(){
   L.push('<style>'+css+'</style>');
   L.push('<style>.viewonly{margin:10px auto;padding:9px 16px;max-width:92%;border:1px solid #b7d8c2;background:#eefaf1;');
   L.push('border-radius:8px;color:#1e8449;font-size:12.5px;text-align:center}');
-  L.push('#chat{margin-bottom:40px} .chartbox img{max-width:100%}</style></head>');
-  L.push('<body data-role="'+esc(document.body.dataset.role||'')+'">');
+  // ★2.21：不再给 body 另设宽度——#chat 容器自带与对话态相同的 max-width 与 padding
+  L.push('#chat{margin-bottom:40px;padding-bottom:16px} .chartbox img{max-width:100%}</style></head>');
+  L.push('<body class="chatting" data-role="'+esc(document.body.dataset.role||'')+'">');
   L.push('<div class="viewonly">📄 查看态聊天记录（版本 '+esc(VERSION)+' ｜ 修改时间 '+esc(MODIFIED_AT)+'）｜ 对话全文 '+chatLog.length+
     ' 条 ｜ 视图 '+viewSnapshots.length+' 张（含 '+nImg+' 张内嵌图像兜底）｜ 仅查看，不可继续对话。</div>');
   L.push(body);
@@ -1862,7 +1867,7 @@ function showUserSpecNote(){
   else if(userSpec.scope==='stock') b.push('范围：个股'+(userSpec.name||''));
   if(userSpec.windowText) b.push('时间：'+userSpec.windowText);
   if(userSpec.granularity) b.push('粒度：'+(userSpec.granularity==='day'?'按交易日':'5分钟'));
-  if(userSpec.scene==='phone') b.push('场景：手机');
+  if(userSpec.scene) b.push('场景：'+({phone:'手机',desk:'电脑/桌面',big:'大屏'}[userSpec.scene]||userSpec.scene));
   if(userSpec.pro==='plain') b.push('术语：讲浅');
   if(userSpec.pinned.length) b.push('点名视图：'+userSpec.pinned.length+' 张');
   // ★2.19：状态条给出角色体现配额证据（配额属角色层，不混进 userSpecBrief 的"用户命令固化"）
@@ -1870,15 +1875,15 @@ function showUserSpecNote(){
   bar.innerHTML=bar.innerHTML.replace(/\s*｜\s*<span[^>]*id="userSpecNote"[\s\S]*?<\/span>/,'');
   if(b.length) bar.innerHTML+=' ｜ <span style="color:#1e8449" id="userSpecNote">用户命令：'+escapeHtml(b.join(' · '))+'</span>';
 }
-/* 2.17 场景落地（甲）：用户明说手机/大屏时只调图高、密度与术语，不再压整页宽度。
-   整页宽度由角色布局 CSS 决定（券商 1400 / 量化 1200 / 股民 480 / 记者 880），
-   双 grid 视图另由静态 .chartbox.dual-grid{min-height:420px} 保底。 */
+/* ★2.21 场景落地：用户确认需求后（出图前）才按手机/电脑/大屏改「视图高度」。
+    · 对话区宽度与角色、场景无关，四角色默认同宽；
+    · 高度下限 400，且 .chartbox.dual-grid{min-height:420px} 保底双 grid 不压扁；
+      2.18 顶区按 subtext 行数自适应照旧，避免文字重叠/拥挤；
+    · 无场景需求时保持统一默认高度 420，不硬塞。 */
 function applyUserSpecScene(){
   let st=document.getElementById('scene-override'); if(st) st.remove();
   if(!userSpec.scene) return;
-  const DEF={broker:420,quant:380,retail:280,reporter:400}[document.body.dataset.role||'']||360;
-  const H=Math.max(DEF,{phone:360,big:420,desk:380}[userSpec.scene]||0);
-  if(!H) return;
+  const H={phone:400,desk:440,big:480}[userSpec.scene]||420;
   st=document.createElement('style'); st.id='scene-override';
   st.textContent='body .chartbox{height:'+H+'px!important}'+
     (userSpec.pro==='plain'?'body .reason{line-height:1.95}body .bubble{line-height:1.8}':'');
@@ -1906,14 +1911,14 @@ function absorbUserSpec(t){
   else if(/5分钟|分钟级|盘中/.test(s)) userSpec.granularity='min5';
   if(/手机|移动端|随手看/.test(s)) userSpec.scene='phone';
   else if(/大屏|投屏/.test(s)) userSpec.scene='big';
-  else if(/研报|桌面|电脑/.test(s)) userSpec.scene='desk';
+  else if(/研报|桌面|电脑|PC|笔记本|笔记本屏幕/.test(s)) userSpec.scene='desk';
   if(/不太懂|术语[^。]{0,6}浅|讲浅|浅一点|小白|通俗/.test(s)) userSpec.pro='plain';
   else if(/资深|专业口径|术语[^。]{0,6}深/.test(s)) userSpec.pro='pro';
   // 用户明说市场层面 → 以这句为准，清掉个股点名（两种范围互斥，最新命令优先）
   if(MARKET_TRIGGERS.some(w=>s.includes(w))){ marketForced=true; userSpec.scope='market'; userSpec.pinned=[]; }
   else if(userSpec.scope==='stock') marketForced=false;
   if(userSpec.pro==='plain') ROLE_DEFAULT_PRO[ROLE_KEY]='用最浅的话讲，不堆术语，K线/成交量等基础词顺手解释';
-  applyUserSpecScene(); applyLinkScope(); showUserSpecNote();
+  applyLinkScope(); showUserSpecNote();   // ★2.21：场景高度等用户点头出图时才落地
 }
 /* ★2.19 角色体现配额：只在个股范围生效，与用户命令/范围冲突的键先剔掉 */
 function quotaKeys(){
@@ -2305,6 +2310,7 @@ async function renderAgentReply(txt){
   const typeMap={treemap:'industry_treemap',bar:'industry_bar',pie:'breadth_pie',
                  scatter:'scatter_vol_chg',line:'index_line',candlestick:'candlestick_volume'};
   const finalViews=ensureLinkGroup(views.map(v=>({...v,view:v.view||typeMap[v.type]})));
+  applyUserSpecScene();   // ★2.21：需求确认后，按手机/电脑/大屏调整视图高度（宽度不动）
   // ★阶段⑥：先自查 → 未过则回第③步重生成再自查 → 只输出通过自查的图
   await generateChecked(finalViews);
 }

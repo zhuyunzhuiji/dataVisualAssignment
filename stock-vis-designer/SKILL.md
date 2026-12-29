@@ -346,3 +346,59 @@ model: deepseek-chat（DeepSeek-V3 系列，经 DeepSeek 官方 OpenAI 兼容接
 - 两轮提问、33 条 fetch、≥3 类 Yi 交互意图、1 组 2 张联动、点蓝点一对多、
   导出查看态与 ECharts 内联、场景不压整页、公告注释不压图全部不变；
   7 个规则 md、data.json 未动，运行包仍 18 项。
+
+## 附：2.20 宽屏对话区铺开（修股民/财经记者"对话区大量空白"）
+- 版本 2.20 ｜ 修改时间 2026-12-30 01:38 CST，唯一来源 `output/roles/version.md`。
+- **现象**：2547×1036 宽屏下真 Chromium 实测：股民 `#chat` 480px（两侧各 1034px 纯白）、
+  财经记者 880px（两侧各 834px），而券商 1400px、量化员 1200px；输入栏也各自窄，
+  页脚 `.src` 反而满宽贴左，视觉上中间一条窄带 + 两侧大片空白。
+- **根因**：第二个 `<style>` 里角色布局 CSS 把 `#chat` / `#bar` 写成静态
+  `max-width:480px`（retail）、`880px`（reporter）、`1400px`（broker）、`1200px`（quant）。
+  2.17 甲方案删掉的只是「场景=手机」的 `!important` 覆盖，没动角色静态宽度；
+  这些窄上限在桌面宽屏在线访问时必然产生大片留白。
+  用户已明确「四个角色的区别只在视图的体现方式上」，整页宽度不该充当角色差异项。
+- **修法**：加 `@media (min-width:1100px)` 段落，把 `#chat`、`body.chatting #bar`、
+  `.src` 统一为 `max-width:min(92vw,1600px)`；股民 padding 回到常规值、
+  `.chartwrap` 从 100% 调到 88%，避免内容贴边。
+  **小屏（<1100px）不生效**，仍回落股民 480 / 记者 880 的手机竖屏与研报宽栏口径，
+  移动端体验不变。导出查看态复制同一套 `<style>` 且 body 带 `data-role`，
+  因此聊天记录 HTML 在宽屏下同样铺开，与原对话一致。
+- 角色差异继续由 `个股体现视图` 配额、编码、交互意图、图高/信息密度、叙事口吻、
+  联动分组字段承担；常规 5 张、用户命令优先、pinned 保护、33 条 fetch、
+  1 组 2 张联动、公告注释不压图、顶区自适应、导出可操作视图全部不变。
+  7 个规则 md、4 份角色 md、data.json 未动，运行包仍 18 项。
+
+## 附：2.21 默认同宽 / 场景只调图高 / 导出原装视图
+- 版本 2.21 ｜ 修改时间 2026-12-30 01:50 CST，唯一来源 `output/roles/version.md`。
+- **用户口径**：四个角色默认都按**同样的宽度**对话；直到用户确认需求为手机/电脑等，
+  再**根据需求修改视图的高度**（宽度始终不动）；视图不得文字重叠、不得太拥挤；
+  导出的聊天记录必须把对话中生成的视图**原装**保存下来。
+- **诊断实测（2.20，2547×1036 真 Chromium，股民页）**：
+  对话态 `.chartbox` = 1383×420/360，导出态 = 1600×420/360，**每张宽差 217px**。
+  根因：`exportChat` 用 `chat.innerHTML` 把内容直接塞进查看态 `<body>`，
+  丢掉 `#chat` 容器 → 丢掉 `padding:16px 14px` 与 `.chartwrap` 百分比参照系，
+  于是 88% 的 chartwrap 在 1600 宽的 body 里算成 1600，而对话态是 1600 减 padding
+  后再按 88% 算成 1383。高度因 scene-override 被复制而恰好相同，看起来"只有宽度不同"。
+- **修法**：
+  ① 宽度统一：第二段 `<style>` 末尾新增全视口规则，
+     `#chat` / `body.chatting #bar` / `.src` 与各 `body[data-role] #chat|#bar`
+     统一 `max-width:min(92vw,1600px)`，覆盖 2.20 的 `@media (min-width:1100px)` 段
+     与按角色写的静态宽度（1400/1200/480/880）。`min(92vw,1600px)` 自带响应性，
+     小屏自动收窄，无需媒体查询分流；`#chat` padding 统一回 `16px 14px 120px`。
+     角色差异继续只由视图配额、编码、交互意图、信息密度、叙事、联动分组字段承担。
+  ② 高度按需求：默认 `.chartbox{height:420px}` 统一；`applyUserSpecScene()`
+     从 `absorbUserSpec()`（每句解析后立即生效）移到 `renderAgentReply` 确认放行之后、
+     `generateChecked()` 出图之前——即用户点头确认需求才落地。
+     场景映射 `{phone:400, desk:440, big:480}`，`desk` 补 `PC|笔记本` 识别词；
+     状态条显示「场景：手机/电脑桌面/大屏」。
+     不拥挤保障：下限 400 + `.chartbox.dual-grid{min-height:420px}` 保底双 grid
+     + 2.18 顶区按 subtext 行数自适应，手机场景下双 grid 仍 420、普通图 400。
+  ③ 导出原装：`exportChat` 改用 `chat.outerHTML` 保留 `#chat` 容器，
+     查看态 `<body class="chatting" data-role=...>` 与对话态走同一套 CSS 分支；
+     删除 2.20 给 body 另设的 `max-width`，改为 `#chat{padding-bottom:16px}` 只收底部空白。
+     scene-override 作为运行时 `<style>` 仍被 css 收集器带上，故高度也原装。
+- **验收**：对话态与导出态逐张 `.chartbox` 宽高比对（±1px）、#chat 宽度一致；
+  宽屏 2547 与小屏 900 下四角色默认同宽；场景只改高度不改宽度；
+  常规 5 张、用户命令优先、pinned 保护、33 条 fetch、1 组 2 张联动、
+  ≥3 类 Yi 交互意图、公告注释不压图、顶区自适应、导出视图可操作全部不变。
+  7 个规则 md、4 份角色 md、data.json 未动，运行包仍 18 项。
