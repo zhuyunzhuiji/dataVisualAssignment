@@ -237,7 +237,7 @@
 </style>
 </head>
 <body class="landing" data-role="quant">
-<div id="buildbar">版本 2.17 ｜ 修改时间 2026-12-30 00:32 CST ｜ 用户命令优先 · 场景不压整页 · 双 grid 保底 · 顶区排布与量轴缩写 <span>版本号与修改时间来自 roles/version.md</span></div>
+<div id="buildbar">版本 2.18 ｜ 修改时间 2026-12-30 00:56 CST ｜ 公告注释不压图 · 顶区按注释行数自适应 · 点名视图 pinned 保护 <span>版本号与修改时间来自 roles/version.md</span></div>
 <header>
   <h1>📊 股票可视化设计 Agent — <span id="hRole">财经记者</span></h1>
   <div class="sub">对话式 · 多视图联动 · 每图附设计理由卡 ｜ 模型：deepseek-chat（api.deepseek.com 浏览器直连）｜ 数字只来自 ../data.json，不编造</div>
@@ -844,13 +844,28 @@ function drawAnnOverlay(D,v){
   const picks=anns.filter(a=>dates.includes(String(a.date||'').slice(0,10))).slice(0,12);
   if(!picks.length) return R22(v,'公告日期与 K 线区间无重叠');
   const o=drawKLine(D,v);                                  // 复用双 grid 金融标准布局
-  o.series[0].markPoint={symbol:'pin',symbolSize:24,itemStyle:{color:BLUE},
-    label:{fontSize:9,formatter:p=>p.data.idx},
-    data:picks.map((a,i)=>({coord:[String(a.date).slice(0,10),closeBy[String(a.date).slice(0,10)]],
-      name:String(a.title||'公告'),idx:i+1}))};
-  o.graphic=[{type:'text',left:12,bottom:66,
-    style:{text:'公告注释（R33）：\n'+picks.map((a,i)=>(i+1)+'. '+String(a.date).slice(0,10)+' '+String(a.title||'').slice(0,16)).join('\n'),
-      fill:'#555',fontSize:10,lineHeight:15}}];
+  // 2.18：图上只留编号 pin，公告全文挂到 data.ann，靠 tooltip 与理由卡清单呈现，
+  // 不再用 graphic 把 12 行字画进 K 线主体（会压住价轴/量轴/日期轴并和顶区注释叠字）。
+  o.series[0].markPoint={symbol:'pin',symbolSize:18,itemStyle:{color:BLUE},
+    // 2.18：编号平时不画（12 条公告日期集中，编号会挤成一团），悬停才显示，
+    // 全文由 tooltip 与理由卡清单给出，图上不再有任何文字堆叠。
+    label:{show:false},
+    emphasis:{label:{show:true,fontSize:9,formatter:p=>p.data.idx}},
+    data:picks.map((a,i)=>{
+      const d=String(a.date).slice(0,10);
+      return {coord:[d,closeBy[d]],name:String(a.title||'公告'),idx:i+1,
+        ann:(i+1)+'. '+d+' '+String(a.title||'')};
+    })};
+  // 纯自包含 formatter：不捕获任何外层变量，2.15 导出闭包还原后仍可用。
+  o.tooltip.formatter=p=>{
+    if(p&&p.data&&p.data.ann) return p.data.ann;
+    if(Array.isArray(p)){
+      const q=p[0];if(!q)return '';
+      const a=q.data;
+      return String(q.axisValue||'')+(Array.isArray(a)?'<br>开 '+a[0]+' ｜ 收 '+a[1]+' ｜ 低 '+a[2]+' ｜ 高 '+a[3]:'');
+    }
+    return p&&p.name?String(p.name):'';
+  };
   return o;
 }
 /* R30+R33：事件时间线（按真实日期排列，不做情感/因果判定 R23/R24） */
@@ -1637,6 +1652,16 @@ function renderViews(list, isFirst, checked){
     opt.title.left='center';
     opt.title.textStyle=Object.assign({fontSize:14},opt.title.textStyle||{});
     opt.title.subtextStyle=Object.assign({fontSize:11,color:'#777',lineHeight:16},opt.title.subtextStyle||{});
+    // ★2.18：subtext 可能是多行（口径 + 时间窗 + 联动说明），统一按行数把 legend 与
+    // grid 顶部下移，避免标题/图内注释/图例/工具箱挤在一起；字符串百分比的 grid 不动
+    // （第二 grid 固定 '70%'），导出查看态 option 已含调整值，重放同样生效。
+    const subLines=String(opt.title.subtext||'').split('\n').length;
+    const subBottom=20+subLines*16;
+    if(opt.legend&&typeof opt.legend==='object'&&
+       (opt.legend.top==null||(typeof opt.legend.top==='number'&&opt.legend.top<subBottom+4)))
+      opt.legend.top=subBottom+4;
+    const ga=Array.isArray(opt.grid)?opt.grid:(opt.grid?[opt.grid]:[]);
+    ga.forEach(g=>{ if(g&&typeof g.top==='number'&&g.top<subBottom+26) g.top=subBottom+26; });
 
     // ★联动提示条：只在第一张联动图前插一次，说明同组几张、共同维度、怎么操作
     if(inLink(ent)&&!bannerShown){
@@ -1687,6 +1712,12 @@ function renderViews(list, isFirst, checked){
           escapeHtml(good.filter(e=>groupOf(e.v)===g).map(e=>e.v.title||'').join(' ／ '))
         : '—（本图不参与联动）')+'<br>';
     rh+='<b>图内注释：</b>'+escapeHtml(opt.title.subtext)+'<br>';
+    // 2.18：公告全文从图内 graphic 移到理由卡（对话内容），图上只留编号 pin + tooltip
+    if(v.view==='ann_overlay'&&opt.series&&opt.series[0]&&opt.series[0].markPoint){
+      const aa=(opt.series[0].markPoint.data||[]).map(d=>escapeHtml(d.ann||'')).filter(Boolean);
+      if(aa.length) rh+='<b>公告日期清单（R33，按日期标注，不解读内容）：</b><br>'+
+        aa.map(x=>'　'+x).join('<br>')+'<br>';
+    }
     rh+='<b>编码映射：</b>'+escapeHtml((rc.encoding||['前端默认映射']).join(' ；'))+'<br>';
     const tags=interactionTags(opt);
     rh+='<b>交互意图（Yi 七类，≥3 类，R27）：</b>'+escapeHtml(tags.join('；')||'tooltip 精确值')+'<br>';

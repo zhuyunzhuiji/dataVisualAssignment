@@ -285,3 +285,28 @@ model: deepseek-chat（DeepSeek-V3 系列，经 DeepSeek 官方 OpenAI 兼容接
 - 用户命令优先、pinned 保护、候选排序、时间窗切 dataZoom、术语浅覆盖角色默认、
   两轮提问、33 条 fetch、1 组 2 张联动、导出查看态与 ECharts 内联全部不变；
   7 个规则 md、4 份角色 md、data.json 未动，运行包仍 18 项。
+
+## 附：2.18 公告注释不再压进图内（修文字全堆在一起）
+- 版本 2.18 ｜ 修改时间 2026-12-30 00:56 CST，唯一来源 `output/roles/version.md`。
+- **现象**：「宁德时代(300750)｜个股日线与公告日期标注（注释叙事）」这张图里，
+  公告注释 12 行、图内注释、图例「K线/成交量」、时间窗「近半年·按交易日」、
+  价轴/量轴标签与日期轴标签全部叠在一起。
+- **根因（两处）**：
+  ① `drawAnnOverlay` 用 `o.graphic=[{type:'text',left:12,bottom:66,style:{text:'公告注释（R33）：\n'+12 行…}}]`
+     把 12 行公告（每行 15px，共约 195px）直接画进 K 线主体，压住左侧价轴/量轴数字、
+     x 轴日期与 K 线本身；
+  ② 2.17 把 `title.subtext` 改成按行拼接（口径 + 时间窗 + 联动说明），但各绘图函数的
+     `legend.top` / `grid.top` 仍是固定值，多行 subtext 与图例、第一 grid 顶部抢空间。
+- **修法**：
+  `drawAnnOverlay` 删除 `graphic` 文本块，图上只留小尺寸 `markPoint`（pin，编号平时隐藏、悬停显示，避免 12 条公告日期集中时编号挤成一团），公告全文挂到
+  `markPoint.data[i].ann`，由**纯自包含 `tooltip.formatter`**（不捕获任何外层变量，
+  兼容 2.15 的 `{__fn__}` 闭包还原）在悬停编号时显示「编号. 日期 标题」，
+  axis 悬停仍给开/收/低/高；公告清单改由**设计理由卡**追加「公告日期清单（R33）」行，
+  属于对话内容，导出查看态复制 `#chat` 时一并带上，不占图上空间。
+  `renderViews` 注入 subtext 后按 `subtext` 实际行数算 `subBottom=20+行数*16`，
+  统一把 `legend.top`（≥subBottom+4）与数字型 `grid.top`（≥subBottom+26）下移；
+  字符串百分比的第二 grid（`'70%'`）不动，双 grid 间距保持不变。
+- 用户命令优先、pinned 保护、候选排序、时间窗切 dataZoom、术语浅覆盖角色默认、
+  场景不压整页、双 grid 420px 保底、量轴万/亿缩写、两轮提问、33 条 fetch、
+  1 组 2 张联动、导出查看态与 ECharts 内联全部不变；
+  7 个规则 md、4 份角色 md、data.json 未动，运行包仍 18 项。
