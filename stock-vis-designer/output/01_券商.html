@@ -376,6 +376,8 @@ async function loadRoleConfig(){
     if(!Array.isArray(g['市场清单'])&&g['市场清单']) MARKET_VIEWS=csv(g['市场清单']);
     if(!Array.isArray(g['个股专属'])&&g['个股专属']) STOCK_ONLY=csv(g['个股专属']);
     if(!Array.isArray(g['市场触发词'])&&g['市场触发词']) MARKET_TRIGGERS=csv(g['市场触发词']);
+    if(!Array.isArray(g['个股范围词'])&&g['个股范围词']) STOCK_RANGE_WORDS=csv(g['个股范围词']);
+    if(!Array.isArray(g['个股禁入视图'])&&g['个股禁入视图']) STOCK_FORBID=csv(g['个股禁入视图']);
     renderVersionBar();
     // 角色差异
     const q1=Array.isArray(c['轮1问句'])?c['轮1问句']:[];
@@ -383,6 +385,11 @@ async function loadRoleConfig(){
     if(q1.length) ASK_BANK=q1;
     ASK_FOLLOWUP=q2;
     if(!Array.isArray(c['默认视图'])&&c['默认视图']) ROLE_OBJ.views=csv(c['默认视图']);
+    // ★2.16：角色只给一份"倾向权重 + 体现口径"，不是范围硬清单
+    ROLE_TENDENCY = Array.isArray(c['倾向视图']) ? c['倾向视图'] :
+      (!Array.isArray(c['倾向视图'])&&c['倾向视图'] ? csv(c['倾向视图']) : ROLE_OBJ.views.slice());
+    ROLE_STOCK_FIELD = c['个股分组字段'] ? String(c['个股分组字段']) : null;
+    BASE_LINK_GROUPS = null;
     if(Array.isArray(c['联动组'])&&c['联动组'].length){
       DATE_LINK_GROUPS=c['联动组'].map(x=>{const a=String(x).split('|').map(y=>y.trim());
         return {id:a[0],slot:a[1],field:a[2],bucket:a[3],name:a[4]||a[2]};});
@@ -621,7 +628,12 @@ const ttl=v=>({text:v.title||'',left:'center',textStyle:{fontSize:14}});
 /* ★标题写清"是什么的"：指数类标出指数名与代码，行业/资金流/涨跌家数标出层面。
    在 renderViews 入口统一套到 v.title，故视图上方、理由卡、联动提示条三处同源。 */
 function marketTitle(v){
-  const t=v.title||DEFAULT_TITLES[v.view]||'视图', k=v.view||'';
+  let t=v.title||DEFAULT_TITLES[v.view]||'视图', k=v.view||'';
+  // 2.16：个股前缀与时间窗后缀对所有分支生效（不因 index_ 等早退分支丢失）
+  if(userSpec.scope==='stock'&&userSpec.name&&!/宁德时代/.test(t)&&!k.startsWith('index_'))
+    t=userSpec.name+'('+(userSpec.ticker||'300750')+')｜'+t;
+  if(userSpec.windowText&&!t.includes(userSpec.windowText))
+    t+=' · '+userSpec.windowText+(userSpec.granularity==='day'?'（按交易日）':'');
   const P=TITLE_PREFIX, nm=(DATA&&DATA.index&&DATA.index.name)||'创业板指';
   if(k.startsWith('index_')){
     const pfx=P.指数||nm;
@@ -1154,7 +1166,7 @@ function buildOption(spec){
   if(!reg.needs.every(slotOK)) return R22(v, reg.needs.join(' 或 '));  // 多槽视图须全部满足
   // 散点按 source 决定画哪一组
   if(key==='scatter_vol_chg' && (v.source||'').includes('industries')) v={...v,_force:'ind'};
-  return reg.draw(DATA, v);
+  return applyUserWindow(reg.draw(DATA, v), v);   // ★2.16：时间跨度按输入落地
 }
 
 /* ============================================================================
@@ -1241,12 +1253,19 @@ ${ruleText()}
 事实数字已经由前端算好，放在用户消息里的【事实摘要】中，你只能原样引用这些数字。
 
 【最高优先级：用户命令优先于角色默认与模型自选】
-用户指定的【分析层面 / 数据范围 / 点名的视图类别】是硬约束；例如说"市场层面"或点名
-"行业矩形树图、指数与成交额走势、涨跌家数分布、资金流向、板块轮动"时，只在该范围内选视图，
-严禁掺入个股K线、个股回撤、个股收益分布、个股公告标注等专属视图。
-前端集合级自查 scopeIssues 会检查 5 类市场视图覆盖并剔除范围外视图，未通过即回第③步重生成。
+优先级严格三级，不并列：
+①【用户显式需求】定范围、点名视图、时间跨度、粒度、使用场景、专业程度——唯一硬来源；
+②【引擎硬下限】≥3 视图、1 组 2 张日期分组联动、33 条规则自查、不编造数字；
+③【角色画像】只在 ①② 划完后的剩余自由度里给趋势：补图倾向、编码方式、交互意图、
+  信息密度、叙事口吻、日期分组字段与 bucket。角色画像【不】决定"能看什么数据"。
+· 用户点名个股（例如"宁德时代(300750)的日K线…数据范围就是这只票"）→ 只输出该个股相关视图，
+  严禁行业矩形树图、涨跌家数、指数成交额、板块资金流、异常榜、多标的因子/相关矩阵/组合净值等
+  市场或行业层视图；四个角色的差别只在"怎么画"（补哪些个股视图、编码、分组字段、叙事），不在范围。
+· 用户明说"整体市场视角那五类图、别掺个股" → 只给那 5 类，四个角色差别仍只在体现方式。
+· 输入里写了近半年/按交易日/手机/术语讲浅，才落地对应窗口、粒度、布局与措辞；没写就别硬塞。
+· 前端 userSpec 会按需解析并固化：点名视图 pinned 首位、不可裁掉或替换；集合级自查 scopeIssues
+  检查范围冲突。人话确认句必须自然复述这些用户要求，不用规则编号、不堆术语。
 指数类视图标题必须写明是哪个指数（创业板指 399006），行业/资金流类写明"A股行业"，涨跌家数写明"全市场"。
-
 【可用视图 view —— 只能从这个名单里选，必须存在于 VIEW_REGISTRY；数据槽已全部就绪】
 candlestick_volume｜industry_treemap｜industry_bar｜fund_flow_bar｜breadth_pie｜index_line｜index_compare
 scatter_vol_chg｜anomaly_rank｜return_hist｜drawdown_line
@@ -1603,6 +1622,7 @@ function renderViews(list, isFirst, checked){
     if(!opt.title) opt.title={};
     opt.title.text=v.title||opt.title.text||(DEFAULT_TITLES[v.view]||'视图');
     opt.title.subtext=(CHART_NOTE[v.view]||'数据来源 ../data.json')+
+      (userSpec.windowText&&!v._dateSpec?' ｜ '+userSpec.windowText+(userSpec.granularity==='day'?' · 按交易日':''):'')+
       (v._dateSpec?' ｜ 标题组 组 '+v._dateSpec.group+'，按'+(v._dateSpec.bucket==='week'?'周':'月')+'分组'+
         (v.linkRole==='overview'?'，概览：代表日（点蓝点看该桶明细）':'，详情：逐日全量'):
        v.linkRole==='overview'?' ｜ 概览：部分数据':v.linkRole==='detail'?' ｜ 详情：全量数据':'');
@@ -1689,7 +1709,7 @@ async function send(){
   if(!started){ started=true; document.body.className='chatting'; }
   addBubble(escapeHtml(t),'user'); lastUserText=t;
   // ★用户明说"市场层面"或点名 5 类 → 打开市场层面硬闸门；否则按角色默认视图走
-  if(MARKET_TRIGGERS.some(w=>t.includes(w))) marketForced=true;
+  absorbUserSpec(t);   // ★2.16：用户命令按需解析并固化（最高优先级）
   /* ★对话流程（2.7 两轮制）：
      用户说话 → 轮1 Agent询问(3句,四类挑三) → 用户回答
      → 轮2 Agent主动触发图中「Agent 应主动追问」(角色专属3句) → 用户回答
@@ -1726,6 +1746,7 @@ async function send(){
            '并把未提问的「专业程度」按角色默认值自然陈述（'+ROLE_DEFAULT_PRO[ROLE_KEY]+'）；'+
            'views=[]、decision=""、userIntent=""；不要表格、不要规则编号、不要标题腔。';
   }
+  const brief=userSpecBrief(); if(brief) extra+='\n\n'+brief;
   history.push({role:"user",content:t+extra});
   const loading=addBubble('<span class="spin"></span> Agent 正在按工作流：①识别→②任务抽象→③④编码/交互→⑥自查 …','ai',true);
   try{
@@ -1764,8 +1785,130 @@ function parseVis(txt){
    （同语义组、组内 ≥2 张可框选图）。做不到就视为自查未通过，
    回到第③步重新生成/补齐，绝不输出"没有任何联动"的视图集。 */
 /* ★集合级自查：用户指定"市场层面"时，检查 5 类覆盖并剔除范围外视图（R02/R05 的用户命令硬约束） */
+/* ============================================================================
+   2.16 用户命令层（① 用户显式需求 > ② 引擎硬下限 > ③ 角色画像）
+   · userSpec 按需解析：输入里写了什么才落地什么，不预设、不硬塞时间窗/场景/术语；
+   · pinned 视图首位、不可被补齐截断或自查回环替换；
+   · 角色画像只决定"怎么画"（补图倾向、编码、交互、密度、叙事、日期分组字段）。
+   ========================================================================== */
+let userSpec={pinned:[],scope:'',name:'',ticker:'',timeSpan:0,windowText:'',granularity:'',scene:'',pro:''};
+let BASE_LINK_GROUPS=null, ROLE_STOCK_FIELD=null, ROLE_TENDENCY=null;
+let STOCK_RANGE_WORDS=['宁德时代','300750','这只票','这只股票','该股','个股','单只','自选股'];
+let STOCK_FORBID=['industry_treemap','industry_bar','fund_flow_bar','breadth_pie','index_line','index_amount','anomaly_rank','corr_heatmap','factor_panel','nav_drawdown'];
+const PIN_WORDS=[
+  [/日?K线|蜡烛图|阴阳线/,'candlestick_volume'], [/公告标注|公告叠加/,'ann_overlay'],
+  [/事件时间线|新闻时间线/,'event_timeline'],   [/成交额走势|指数成交额/,'index_amount'],
+  [/涨跌家数/,'breadth_pie'],                   [/矩形树图|树图/,'industry_treemap'],
+  [/相关矩阵|热力图/,'corr_heatmap'],           [/净值.*回撤|回撤曲线/,'nav_drawdown'],
+  [/资金流.*(历史|时间序列)/,'flow_timeseries'],[/分钟线|5分钟/,'intraday_line'],
+  [/量价散点|散点图/,'scatter_vol_chg'],        [/涨跌幅分布|收益分布|直方图/,'return_hist'],
+  [/因子面板/,'factor_panel'],                  [/回撤/,'drawdown_line']
+];
+const WIN_WORDS=[[/近半年|半年|6个月|六个月/,120,'近半年'],[/近一个月|近1个月|一个月/,22,'近一个月'],
+                 [/近三个月|一个季度|近3个月/,60,'近三个月'],[/近一年|一年|12个月/,250,'近一年']];
+function showUserSpecNote(){
+  const bar=document.getElementById('rulebar'); if(!bar) return;
+  const b=[];
+  if(marketForced) b.push('范围：市场层面');
+  else if(userSpec.scope==='stock') b.push('范围：个股'+(userSpec.name||''));
+  if(userSpec.windowText) b.push('时间：'+userSpec.windowText);
+  if(userSpec.granularity) b.push('粒度：'+(userSpec.granularity==='day'?'按交易日':'5分钟'));
+  if(userSpec.scene==='phone') b.push('场景：手机');
+  if(userSpec.pro==='plain') b.push('术语：讲浅');
+  if(userSpec.pinned.length) b.push('点名视图：'+userSpec.pinned.length+' 张');
+  bar.innerHTML=bar.innerHTML.replace(/\s*｜\s*<span[^>]*id="userSpecNote"[\s\S]*?<\/span>/,'');
+  if(b.length) bar.innerHTML+=' ｜ <span style="color:#1e8449" id="userSpecNote">用户命令：'+escapeHtml(b.join(' · '))+'</span>';
+}
+/* 场景落地：用户明说手机/大屏才覆盖角色默认布局宽度（输入没说就不动） */
+function applyUserSpecScene(){
+  let st=document.getElementById('scene-override'); if(st) st.remove();
+  if(!userSpec.scene) return;
+  const W={phone:480,big:1400,desk:1200}[userSpec.scene]||0, H={phone:280,big:420,desk:380}[userSpec.scene]||0;
+  if(!W) return;
+  st=document.createElement('style'); st.id='scene-override';
+  st.textContent='body #chat{max-width:'+W+'px!important}body #bar{max-width:'+W+'px!important}'+
+    'body .chartbox{height:'+H+'px!important}';
+  document.head.appendChild(st);
+}
+/* 联动组：范围由用户命令决定，用哪个字段分组由角色 md 的「个股分组字段」决定（体现方式） */
+function applyLinkScope(){
+  if(!BASE_LINK_GROUPS) BASE_LINK_GROUPS=DATE_LINK_GROUPS.map(x=>({...x}));
+  DATE_LINK_GROUPS=BASE_LINK_GROUPS.map(x=>({...x}));
+  if(userSpec.scope==='stock'&&!marketForced){
+    DATE_LINK_GROUPS=DATE_LINK_GROUPS.map(x=>({...x,slot:'stock',field:ROLE_STOCK_FIELD||'close',
+      name:'个股'+(ROLE_STOCK_FIELD==='volume'?'成交量':ROLE_STOCK_FIELD==='pct'?'日涨跌幅':'收盘价')}));
+  }
+  if(userSpec.granularity==='day') DATE_LINK_GROUPS.forEach(x=>{x.bucket='week';});
+}
+/* 用户每说一句都吸收一次：只把这句里【确实出现】的要求落地 */
+function absorbUserSpec(t){
+  const s=String(t||'');
+  PIN_WORDS.forEach(function(p){ if(p[0].test(s)&&!userSpec.pinned.includes(p[1])) userSpec.pinned.push(p[1]); });
+  if(STOCK_RANGE_WORDS.some(w=>s.includes(w))) userSpec.scope='stock';
+  if(/宁德时代/.test(s)) userSpec.name='宁德时代';
+  const m=s.match(/[（(](\d{6})[)）]/); if(m) userSpec.ticker=m[1];
+  for(const w of WIN_WORDS){ if(w[0].test(s)){ userSpec.timeSpan=w[1]; userSpec.windowText=w[2]; break; } }
+  if(/按交易日|日线|日K|按天|每日/.test(s)) userSpec.granularity='day';
+  else if(/5分钟|分钟级|盘中/.test(s)) userSpec.granularity='min5';
+  if(/手机|移动端|随手看/.test(s)) userSpec.scene='phone';
+  else if(/大屏|投屏/.test(s)) userSpec.scene='big';
+  else if(/研报|桌面|电脑/.test(s)) userSpec.scene='desk';
+  if(/不太懂|术语[^。]{0,6}浅|讲浅|浅一点|小白|通俗/.test(s)) userSpec.pro='plain';
+  else if(/资深|专业口径|术语[^。]{0,6}深/.test(s)) userSpec.pro='pro';
+  // 用户明说市场层面 → 以这句为准，清掉个股点名（两种范围互斥，最新命令优先）
+  if(MARKET_TRIGGERS.some(w=>s.includes(w))){ marketForced=true; userSpec.scope='market'; userSpec.pinned=[]; }
+  else if(userSpec.scope==='stock') marketForced=false;
+  if(userSpec.pro==='plain') ROLE_DEFAULT_PRO[ROLE_KEY]='用最浅的话讲，不堆术语，K线/成交量等基础词顺手解释';
+  applyUserSpecScene(); applyLinkScope(); showUserSpecNote();
+}
+/* 候选优先序：① 用户点名 ② 角色倾向（一份权重，非硬清单） ③ 注册表；范围冲突的剔除 */
+function candidateOrder(){
+  const out=[];
+  const push=k=>{ if(k&&VIEW_REGISTRY[k]&&!out.includes(k)&&VIEW_REGISTRY[k].needs.every(slotOK)
+                   &&!(marketForced&&STOCK_ONLY.includes(k))
+                   &&!(userSpec.scope==='stock'&&!marketForced&&STOCK_FORBID.includes(k))) out.push(k); };
+  (userSpec.pinned||[]).forEach(push);
+  ((ROLE_TENDENCY||ROLE_OBJ.views)||[]).forEach(push);
+  Object.keys(VIEW_REGISTRY).forEach(push);
+  return out;
+}
+function pinnedOf(v){ return !!(v&&(v._pinned||userSpec.pinned.includes(v.view))); }
+/* 时间窗落地：近半年等按交易日切初始可见窗口，dataZoom 仍可拉回全量（R25 不破坏） */
+function applyUserWindow(opt,v){
+  if(!opt||!userSpec.timeSpan||v&&v._dateSpec) return opt;
+  const xa=opt.xAxis&&(Array.isArray(opt.xAxis)?opt.xAxis[0]:opt.xAxis);
+  const arr=xa&&xa.type==='category'&&Array.isArray(xa.data)?xa.data:null;
+  if(!arr||arr.length<2) return opt;
+  const start=Math.max(0,Math.min(100,100*(1-userSpec.timeSpan/arr.length)));
+  if(Array.isArray(opt.dataZoom)&&opt.dataZoom.length) opt.dataZoom.forEach(z=>{ if(z.start==null){z.start=start;z.end=100;} });
+  else opt.dataZoom=[{type:'inside',start:start,end:100},{type:'slider',start:start,end:100}];
+  return opt;
+}
+function userSpecBrief(){
+  const b=[];
+  if(userSpec.scope==='stock') b.push('范围=个股'+(userSpec.name?'('+userSpec.name+(userSpec.ticker?' '+userSpec.ticker:'')+')':''));
+  if(marketForced) b.push('范围=市场层面（强制 5 类）');
+  if(userSpec.pinned.length) b.push('用户点名视图（必须保留，首位）：'+userSpec.pinned.join('、'));
+  if(userSpec.windowText) b.push('时间跨度='+userSpec.windowText+'（约 '+userSpec.timeSpan+' 个交易日）');
+  if(userSpec.granularity==='day') b.push('粒度=按交易日');
+  if(userSpec.scene==='phone') b.push('场景=手机竖屏');
+  if(userSpec.pro==='plain') b.push('专业程度=术语讲浅');
+  return b.length?'【本轮用户命令固化（前端按需解析，最高优先级）】\n'+b.join('；')+
+    '\n角色画像只在上述命令与引擎硬下限之外的剩余自由度里决定"怎么画"（补图倾向/编码/交互/密度/叙事/分组字段），不得决定"看什么数据"。':'';
+}
 function scopeIssues(views){
-  if(!marketForced) return [];   // ★未明说市场层面时不做 5 类覆盖检查，角色默认视图说了算
+  if(!marketForced){
+    // ★2.16：用户点名个股 → 范围冲突由用户命令剔除（不是角色模式切换）
+    if(userSpec.scope==='stock'){
+      const bad=(views||[]).filter(v=>!v._dateSpec&&STOCK_FORBID.includes(v.view));
+      const miss=(userSpec.pinned||[]).filter(k=>!(views||[]).some(v=>v.view===k));
+      const o=[];
+      if(bad.length) o.push('R02/R05 ⚠ 用户点名个股，却含市场/行业/多标的视图：'+bad.map(v=>v.view).join('、')+' → 回到第③步剔除');
+      if(miss.length) o.push('R02 ⚠ 用户点名视图缺失：'+miss.join('、')+' → 回到第③步补齐（pinned 首位）');
+      return o;
+    }
+    return [];   // 未指定层面时不做 5 类覆盖检查，角色倾向只作权重
+  }
   const ordinary=(views||[]).filter(v=>!v._dateSpec);
   const bad=ordinary.filter(v=>STOCK_ONLY.includes(v.view));
   const got=MARKET_VIEWS.filter(k=>ordinary.some(v=>v.view===k));
@@ -1907,24 +2050,32 @@ function makeLinkPair(base){
 /* ★每次挑选日期相关数据 → 按日期分组 → 概览/详情两图 → 联动。
    DATE_LINK_GROUPS 有几项就有几个【标题组】；幂等，重复调用不会叠加。 */
 function ensureLinkGroup(views){
-  const ordinary=views.filter(v=>!v._dateSpec&&!v.linkPair&&
-    !(marketForced&&STOCK_ONLY.includes(v.view)));   // ★只在市场层面模式下剔个股
+  const pinned=userSpec.pinned||[];
+  const scopeOK=k=>!(marketForced&&STOCK_ONLY.includes(k))&&
+                 !(userSpec.scope==='stock'&&!marketForced&&STOCK_FORBID.includes(k));
+  const ordinary=views.filter(v=>!v._dateSpec&&!v.linkPair&&scopeOK(v.view||''));
+  ordinary.forEach(v=>{ if(pinned.includes(v.view)) v._pinned=true; });
+  // 用户点名的视图，模型没给也要补；且永远排首位（不被 slice(0,5) 裁掉）
+  pinned.forEach(k=>{ if(!ordinary.some(v=>v.view===k)&&VIEW_REGISTRY[k]&&VIEW_REGISTRY[k].needs.every(slotOK))
+    ordinary.unshift({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null,_pinned:true}); });
   let base;
   if(marketForced){
-    // 用户明说市场层面 → 强制 5 类覆盖（2.6 修跑题的修复，但收窄为按命令触发）
+    // 用户明说市场层面 → 强制 5 类覆盖（用户命令本身，不是角色默认）
     const market=ordinary.filter(v=>MARKET_VIEWS.includes(v.view));
     MARKET_VIEWS.forEach(k=>{
-      if(!market.some(v=>v.view===k) && VIEW_REGISTRY[k] && VIEW_REGISTRY[k].needs.every(slotOK))
+      if(!market.some(v=>v.view===k)&&VIEW_REGISTRY[k]&&VIEW_REGISTRY[k].needs.every(slotOK))
         market.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null});
     });
     base=market.concat(ordinary.filter(v=>!MARKET_VIEWS.includes(v.view)).slice(0,Math.max(0,5-market.length)));
   }else{
-    // 未指定层面 → 按【角色 md 的默认视图倾向】补齐，四角色视图集因此不同
-    base=ordinary.slice();
-    (ROLE_OBJ.views||[]).forEach(k=>{
-      if(!base.some(v=>v.view===k) && VIEW_REGISTRY[k] && VIEW_REGISTRY[k].needs.every(slotOK))
-        base.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null});
-    });
+    // 其余情况：pinned 首位 → 角色倾向序（只作权重）→ 注册表序，补足 5 张
+    base=ordinary.slice().sort((a,b)=>(pinnedOf(b)?1:0)-(pinnedOf(a)?1:0));
+    for(const k of candidateOrder()){
+      if(base.length>=5) break;
+      if(!base.some(v=>v.view===k)) base.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null,
+        _pinned:pinned.includes(k)});
+    }
+    base.sort((a,b)=>(pinnedOf(b)?1:0)-(pinnedOf(a)?1:0));   // pinned 稳居首位
     base=base.slice(0,5);
   }
   const existing=views.filter(v=>v._dateSpec);
@@ -1936,9 +2087,9 @@ function ensureLinkGroup(views){
     out.push(...makeDateLinkPair(g));
   }
   if(out.length<3){                                  // ≥3 视图，只用已验证能画的真实视图补齐
-    for(const c of knownGoodViews()){
+    for(const k of candidateOrder()){
       if(out.length>=3)break;
-      if(!out.some(x=>x.view===c.view)) out.push(c);
+      if(!out.some(x=>x.view===k)) out.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null});
     }
   }
   return out;
@@ -1952,7 +2103,7 @@ function ensureLinkGroup(views){
    ========================================================================== */
 function knownGoodViews(){
   const out=[];
-  for(const k of ROLE_OBJ.views.concat(Object.keys(VIEW_REGISTRY))){
+  for(const k of candidateOrder()){   // ★2.16：用户点名 > 角色倾向 > 注册表
     if(out.some(x=>x.view===k)) continue;
     const cand={view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null};
     try{ const o=interactionEnrich(buildOption(cand));
@@ -1965,13 +2116,18 @@ function repairViews(views){
   const good=knownGoodViews();
   const checked=checkAll(views);
   const used=new Set(checked.filter(e=>!e.problems.length&&!isR22(e.opt)).map(e=>e.v.view));
-  const fixed=checked.map(e=>{
-    if(!e.problems.length&&!isR22(e.opt)) return e.v;
-    const rep=good.find(g=>!used.has(g.view));
-    const pick=rep||good[0]||e.v;
-    used.add(pick.view);
-    return pick;
-  });
+    const fixed=checked.map(e=>{
+      if(!e.problems.length&&!isR22(e.opt)) return e.v;
+      if(pinnedOf(e.v)){   // ★2.16：用户点名视图不得被替换，只按同 view 修自身
+        const same=good.find(g=>g.view===e.v.view);
+        used.add(e.v.view);
+        return {...(same||e.v),_pinned:true};
+      }
+      const rep=good.find(g=>!used.has(g.view));
+      const pick=rep||good[0]||e.v;
+      used.add(pick.view);
+      return pick;
+    });
   return ensureLinkGroup(fixed);
 }
 async function generateChecked(views){
@@ -1985,14 +2141,18 @@ async function generateChecked(views){
     round++;
     const allHits=bad.map(c=>'视图 '+(c.v.view||c.v.type||'?')+'：'+c.problems.join('；'))
       .concat(lk).concat(sc);
+    const scopeHint = marketForced
+      ? '★视图必须全部是【市场层面】，覆盖 5 类：行业矩形树图、指数与成交额走势、涨跌家数分布、资金流向、板块轮动，禁止个股K线/个股回撤/个股收益分布等专属视图；'
+      : (userSpec.scope==='stock'
+          ? '★视图必须全部围绕用户点名的个股，禁止行业矩形树图、涨跌家数、指数成交额、板块资金流、异常榜、多标的因子/相关矩阵/组合净值等市场或行业层视图；'
+          : '★视图须与用户确认的数据范围一致；');
     const feedback='【阶段⑥自查未通过 → 回到第③步重新生成（第 '+round+' 轮，直到全部通过）】\n'+
       allHits.map((x,i)=>(i+1)+'. '+x).join('\n')+
+      (userSpec.pinned.length?'\n【用户点名视图必须保留且排首位，不得用角色默认视图替换：'+userSpec.pinned.join('、')+'】':'')+
       '\n请重新输出一个 ```vis 代码块：只修正/替换上述未通过的视图，输出 views（≥3），'+
       'source 与 yField 只能用 SYSTEM 白名单值（或省略让前端用默认），标题禁情绪词，'+
-      '相关类视图在 reasonCard.hides 写「相关≠因果」；★视图必须全部是【市场层面】，'+
-      '覆盖 5 类：行业矩形树图、指数与成交额走势、涨跌家数分布、资金流向、板块轮动，'+
-      '禁止个股K线/个股回撤/个股收益分布等专属视图；★必须包含至少 1 组共享维度的可框选视图'+
-      '（如两张共享交易日轴的时间序列，或两张共享行业维度的行业图），保证刷选联动可见。'+
+      '相关类视图在 reasonCard.hides 写「相关≠因果」；'+scopeHint+
+      '★必须包含至少 1 组共享维度的可框选视图（如两张共享交易日轴的时间序列），保证刷选联动可见。'+
       '不要输出 say/ask/decision/userIntent/confirm，'+
       '不要输出事实数字，数字只能引用事实摘要。其余未出问题的视图可原样保留。';
     history.push({role:'user',content:feedback});
@@ -2059,7 +2219,7 @@ async function renderAgentReply(txt){
   // ④ 至少 3 个视图：只补已满足 needs 的真实视图，不拿 R22 占位框凑数，保证≥3 个可联动视图
   let views=spec.views.slice();
   if(views.length<3){
-    for(const k of ROLE_OBJ.views.concat(Object.keys(VIEW_REGISTRY))){ if(views.length>=3)break;
+    for(const k of candidateOrder()){ if(views.length>=3)break;
       if(!views.some(x=>(x.view||'')===k) && VIEW_REGISTRY[k] && VIEW_REGISTRY[k].needs.every(slotOK))
         views.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null}); }
   }
