@@ -260,3 +260,28 @@ model: deepseek-chat（DeepSeek-V3 系列，经 DeepSeek 官方 OpenAI 兼容接
   差别只在"怎么画"——补图组合、编码、分组字段、叙事、密度。
 - 两轮提问、33 条 fetch、1 组 2 张联动、自查无限回环、导出查看态、ECharts 内联全部不变；
   7 个规则 md、data.json 未动，运行包仍 18 项。
+
+## 附：2.17 场景落地改为甲方案（不压整页宽度，修大片空白与文字挤叠）
+- 版本 2.17 ｜ 修改时间 2026-12-30 00:32 CST，唯一来源 `output/roles/version.md`。
+- **现象**：2.16 用同一句宁德时代详细输入，券商页出现大片左右空白，K线图的标题、图例、
+  工具箱、价轴/量轴名、图内注释全挤在一起，量轴标签溢出成「000,000」串。
+- **根因（布局层，不是数据或视图选择）**：
+  ① `applyUserSpecScene()` 把「场景是手机上随手看」当成整页宽度指令，
+     `body #chat{max-width:480px!important}` 覆盖券商 1400px 盯盘布局 → 宽屏两侧全空；
+  ② 同函数把 `.chartbox` 压到 280px，而 `drawKLine` 是上下双 grid
+     （K线 + 成交量副图），顶区塞不下 title / subtext / legend / toolbox / 轴名；
+  ③ `renderViews` 把「近半年 · 按交易日」同时追加到标题与 subtext，长串换不了行；
+  ④ 量轴 8 位成交量在窄宽下溢出。
+- **修法（甲方案：用户明说手机时只调图高 / 密度 / 术语，不压整页宽度）**：
+  `applyUserSpecScene()` 删除 `#chat`/`#bar` 的 480px 覆盖，整页回到角色默认宽度
+  （券商 1400 / 量化 1200 / 股民 480 / 记者 880）；普通图高取「角色默认」与「场景值（phone=360、big=420、desk=380）」的较大值（最低 360，不把大屏图压矮），
+  双 grid 视图（`candlestick_volume`/`ann_overlay`/`nav_drawdown`）由静态
+  `.chartbox.dual-grid{min-height:420px}` 保底，导出查看态复制 `<style>` 时同样生效。
+  `drawKLine` 的 grid `top` 52→76、`legend.top` 22→30 与右上 toolbox 错开；
+  量轴 `axisLabel.formatter` 缩写为万/亿（纯自包含函数，不破坏 2.15 的导出闭包还原）；
+  `subtext` 改为分行写，时间窗/粒度文案只出现一次（标题留给结论式事实）；
+  自查提示按 `marketForced` / `userSpec.scope` 动态生成，个股场景不再显示
+  「市场层面范围检查」。
+- 用户命令优先、pinned 保护、候选排序、时间窗切 dataZoom、术语浅覆盖角色默认、
+  两轮提问、33 条 fetch、1 组 2 张联动、导出查看态与 ECharts 内联全部不变；
+  7 个规则 md、4 份角色 md、data.json 未动，运行包仍 18 项。

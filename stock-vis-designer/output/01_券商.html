@@ -232,10 +232,12 @@
   /* 财经记者：scrollytelling 叙事（R30/R31） */
   body[data-role="reporter"] #chat{max-width:880px}
   body[data-role="reporter"] .chartbox{height:400px}
+  /* 2.17：双 grid 视图保底，场景覆盖图高时也不得压扁 K线+成交量副图 */
+  .chartbox.dual-grid{min-height:420px}
 </style>
 </head>
 <body class="landing" data-role="broker">
-<div id="buildbar">版本 2.15 ｜ 修改时间 2026-12-29 19:52 CST ｜ 自查无限回环 · 两轮提问 · 联动最低标准 · 聊天记录内联 ECharts · 导出视图闭包修复 <span>版本号与修改时间来自 roles/version.md</span></div>
+<div id="buildbar">版本 2.17 ｜ 修改时间 2026-12-30 00:32 CST ｜ 用户命令优先 · 场景不压整页 · 双 grid 保底 · 顶区排布与量轴缩写 <span>版本号与修改时间来自 roles/version.md</span></div>
 <header>
   <h1>📊 股票可视化设计 Agent — <span id="hRole">财经记者</span></h1>
   <div class="sub">对话式 · 多视图联动 · 每图附设计理由卡 ｜ 模型：deepseek-chat（api.deepseek.com 浏览器直连）｜ 数字只来自 ../data.json，不编造</div>
@@ -632,8 +634,7 @@ function marketTitle(v){
   // 2.16：个股前缀与时间窗后缀对所有分支生效（不因 index_ 等早退分支丢失）
   if(userSpec.scope==='stock'&&userSpec.name&&!/宁德时代/.test(t)&&!k.startsWith('index_'))
     t=userSpec.name+'('+(userSpec.ticker||'300750')+')｜'+t;
-  if(userSpec.windowText&&!t.includes(userSpec.windowText))
-    t+=' · '+userSpec.windowText+(userSpec.granularity==='day'?'（按交易日）':'');
+  // 2.17：时间窗/粒度文案只写一次（放 title.subtext），标题留给结论式事实，避免顶区挤叠
   const P=TITLE_PREFIX, nm=(DATA&&DATA.index&&DATA.index.name)||'创业板指';
   if(k.startsWith('index_')){
     const pfx=P.指数||nm;
@@ -652,18 +653,22 @@ function marketTitle(v){
     const pfx=(st.name||'个股')+'('+(st.code||'')+')·5分钟'; return t.includes(pfx)?t:pfx+'｜'+t; }
   return t;
 }
+const DUAL_GRID=['candlestick_volume','ann_overlay','nav_drawdown'];  // 2.17：上下双 grid / 小多图，需保底高度
 const arrow=x=>(x>0?'▲':x<0?'▼':'')+Math.abs(x);   // R14 冗余编码
 function fmtDateAxis(rows){return rows.map(r=>r.date);}
 
 /* R11+K14：K线 + 成交量副图（双 grid，不是双 Y 轴伪相关，是金融标准布局） */
 function drawKLine(D,v){
   const rs=(DATA.stock&&DATA.stock.rows)||[]; if(!rs.length) return R22(v,'DATA.stock.rows');
+  // 2.17：grid 顶部留足 title + subtext + legend 的空间；toolbox 在右上 top:2，legend 居中错开
   return {backgroundColor:'#fff',title:ttl(v),tooltip:{trigger:'axis',axisPointer:{type:'cross'}},
-    legend:{data:['K线','成交量'],top:22},
-    grid:[{left:55,right:20,top:52,height:'50%'},{left:55,right:20,top:'70%',height:'17%'}],
+    legend:{data:['K线','成交量'],top:30},
+    grid:[{left:62,right:20,top:76,height:'48%'},{left:62,right:20,top:'70%',height:'17%'}],
     xAxis:[{type:'category',data:fmtDateAxis(rs)},{type:'category',gridIndex:1,data:fmtDateAxis(rs),axisLabel:{show:false}}],
     yAxis:[{name:'价(元)',scale:true},                       // R18：价轴 scale，标题注明
-           {gridIndex:1,name:'量(手)',min:0}],                // R17：量柱轴必须从0
+           {gridIndex:1,name:'量(手)',min:0,                // R17：量柱轴必须从0
+            // 2.17：8 位成交量缩写为万/亿，窄宽下不溢出；纯自包含函数，导出闭包还原安全
+            axisLabel:{formatter:x=>x>=1e8?(x/1e8).toFixed(1)+'亿':x>=1e4?Math.round(x/1e4)+'万':x}}],
     dataZoom:[{type:'inside',xAxisIndex:[0,1]},{type:'slider',xAxisIndex:[0,1],bottom:2}], // R25
     series:[{name:'K线',type:'candlestick',data:rs.map(r=>[r.open,r.close,r.low,r.high]),
               itemStyle:{color:RED,color0:GREEN,borderColor:RED,borderColor0:GREEN}},      // R14
@@ -1621,14 +1626,17 @@ function renderViews(list, isFirst, checked){
     // 图内注释：title.subtext（不用 graphic，避免与 isR22 判据冲突）
     if(!opt.title) opt.title={};
     opt.title.text=v.title||opt.title.text||(DEFAULT_TITLES[v.view]||'视图');
-    opt.title.subtext=(CHART_NOTE[v.view]||'数据来源 ../data.json')+
-      (userSpec.windowText&&!v._dateSpec?' ｜ '+userSpec.windowText+(userSpec.granularity==='day'?' · 按交易日':''):'')+
-      (v._dateSpec?' ｜ 标题组 组 '+v._dateSpec.group+'，按'+(v._dateSpec.bucket==='week'?'周':'月')+'分组'+
-        (v.linkRole==='overview'?'，概览：代表日（点蓝点看该桶明细）':'，详情：逐日全量'):
-       v.linkRole==='overview'?' ｜ 概览：部分数据':v.linkRole==='detail'?' ｜ 详情：全量数据':'');
+    // 2.17：subtext 分行写，窗口/粒度文案只出现一次，避免长串与标题、图例、工具箱抢顶部空间
+    const noteParts=[CHART_NOTE[v.view]||'数据来源 ../data.json'];
+    if(userSpec.windowText&&!v._dateSpec) noteParts.push(userSpec.windowText+(userSpec.granularity==='day'?' · 按交易日':' · 5分钟'));
+    if(v._dateSpec) noteParts.push('标题组 组 '+v._dateSpec.group+'，按'+(v._dateSpec.bucket==='week'?'周':'月')+'分组'+
+      (v.linkRole==='overview'?'，概览：代表日（点蓝点看该桶明细）':'，详情：逐日全量'));
+    else if(v.linkRole==='overview') noteParts.push('概览：部分数据');
+    else if(v.linkRole==='detail') noteParts.push('详情：全量数据');
+    opt.title.subtext=noteParts.join('\n');
     opt.title.left='center';
     opt.title.textStyle=Object.assign({fontSize:14},opt.title.textStyle||{});
-    opt.title.subtextStyle=Object.assign({fontSize:11,color:'#777'},opt.title.subtextStyle||{});
+    opt.title.subtextStyle=Object.assign({fontSize:11,color:'#777',lineHeight:16},opt.title.subtextStyle||{});
 
     // ★联动提示条：只在第一张联动图前插一次，说明同组几张、共同维度、怎么操作
     if(inLink(ent)&&!bannerShown){
@@ -1652,7 +1660,7 @@ function renderViews(list, isFirst, checked){
     }
     const wid='c'+Date.now()+'_'+i;
     const wrap=document.createElement('div');wrap.className='chartwrap';
-    wrap.innerHTML='<div class="chartbox" id="'+wid+'"></div>'; chatEl.appendChild(wrap); chatEl.scrollTop=1e9;
+    wrap.innerHTML='<div class="chartbox'+(DUAL_GRID.includes(v.view)?' dual-grid':'')+'" id="'+wid+'"></div>'; chatEl.appendChild(wrap); chatEl.scrollTop=1e9;
     const c=echarts.init(document.getElementById(wid)); c.setOption(opt); chartInstances.push(c);
     const shot=snapshotView(c,opt.title.text);
     viewSnapshots.push({id:wid,title:opt.title.text,opt:opt,v:v,img:shot?shot.url:null});
@@ -1819,15 +1827,18 @@ function showUserSpecNote(){
   bar.innerHTML=bar.innerHTML.replace(/\s*｜\s*<span[^>]*id="userSpecNote"[\s\S]*?<\/span>/,'');
   if(b.length) bar.innerHTML+=' ｜ <span style="color:#1e8449" id="userSpecNote">用户命令：'+escapeHtml(b.join(' · '))+'</span>';
 }
-/* 场景落地：用户明说手机/大屏才覆盖角色默认布局宽度（输入没说就不动） */
+/* 2.17 场景落地（甲）：用户明说手机/大屏时只调图高、密度与术语，不再压整页宽度。
+   整页宽度由角色布局 CSS 决定（券商 1400 / 量化 1200 / 股民 480 / 记者 880），
+   双 grid 视图另由静态 .chartbox.dual-grid{min-height:420px} 保底。 */
 function applyUserSpecScene(){
   let st=document.getElementById('scene-override'); if(st) st.remove();
   if(!userSpec.scene) return;
-  const W={phone:480,big:1400,desk:1200}[userSpec.scene]||0, H={phone:280,big:420,desk:380}[userSpec.scene]||0;
-  if(!W) return;
+  const DEF={broker:420,quant:380,retail:280,reporter:400}[document.body.dataset.role||'']||360;
+  const H=Math.max(DEF,{phone:360,big:420,desk:380}[userSpec.scene]||0);
+  if(!H) return;
   st=document.createElement('style'); st.id='scene-override';
-  st.textContent='body #chat{max-width:'+W+'px!important}body #bar{max-width:'+W+'px!important}'+
-    'body .chartbox{height:'+H+'px!important}';
+  st.textContent='body .chartbox{height:'+H+'px!important}'+
+    (userSpec.pro==='plain'?'body .reason{line-height:1.95}body .bubble{line-height:1.8}':'');
   document.head.appendChild(st);
 }
 /* 联动组：范围由用户命令决定，用哪个字段分组由角色 md 的「个股分组字段」决定（体现方式） */
@@ -2156,8 +2167,10 @@ async function generateChecked(views){
       '不要输出 say/ask/decision/userIntent/confirm，'+
       '不要输出事实数字，数字只能引用事实摘要。其余未出问题的视图可原样保留。';
     history.push({role:'user',content:feedback});
+    const checkKind=marketForced?'含联动组与市场层面范围检查':
+      (userSpec.scope==='stock'?'含联动组与个股范围检查':'含联动组与范围一致性检查');
     addAI('<span style="font-size:12px;color:#666">⑥ 自查命中 '+(bad.length+lk.length+sc.length)+
-      ' 处（含联动组与市场层面范围检查），回到第③步重新生成并再次自查（第 '+round+' 轮，直到全部通过才出图）…</span>');
+      ' 处（'+checkKind+'），回到第③步重新生成并再次自查（第 '+round+' 轮，直到全部通过才出图）…</span>');
     let txt=null;
     try{ txt=await callModel(); }catch(e){
       // 模型不可用：用已验证通过的真实视图重建，仍需再次自查
