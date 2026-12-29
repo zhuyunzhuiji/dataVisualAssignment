@@ -1,0 +1,2091 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!--
+  ============================================================================
+  templates/echarts-base.html —— 股票可视化设计 Agent · 共享引擎（模板）
+  ============================================================================
+  这是【唯一】的规则与绘图内核。四个角色页（output/01~04）都由本文件生成，
+  差异只来自 body 上的 data-role 属性 + window.ROLE_KIT 配置，引擎本身不为任何
+  角色写特例。
+
+  【相对路径基准 · 务必读懂】
+    页面实际运行在  output/0X_xxx.html
+    本文件位于      templates/echarts-base.html  （仅作为蓝本被复制进 output/）
+    所有 fetch 一律用 BASE = '../' 相对【页面】解析：
+      数据  →  ../data.json                （根目录，单个文件，不建文件夹）
+      规则  →  ../references/<7个>.md       （根目录 references/）
+    因此 python3 -m http.server 必须在【含 data.json 与 references/ 的那一层】启动。
+
+  【本文件相对你原 04_财经记者.html 的改动清单】——其余样式/函数/注释一字未动
+    A. 删除 const DATA={...} 整块与 genOHLCV() / genIndex() 两个随机生成器
+       → 换成 loadData() 从 ../data.json 读取（读不到=红框报错，不出图，R22 不编造）
+    B. 新增 loadRules() 运行时 fetch 7 个 md 原文并逐条解析（路线B：规则必须实时读取）
+       → PIPELINE: loadAssets() → 解析规则 → 替换 SYSTEM 规则段 → 计算事实摘要 → 启动
+       → 任一 md 404 或解析为 0 条：状态条标红、不静默回退、不出图
+    C. 启动流程改串行：window.onload = async …… 数据/规则没到位就 return
+    D. 角色参数化：const ROLE = KIT[document.body.dataset.role || 'reporter']
+       SYSTEM 里的 ROLE 句子改为查表填入；configurable 视图清单来自 KIT.views
+    E. buildOption() 取数分派逻辑【一个字未改】，只【补】了原先缺失的视图：
+       scatter（市值×涨跌幅 / 量×涨跌） —— 你原文 SYSTEM 允许 type:scatter 但没有 case
+       anomaly_rank / return_hist / drawdown —— 角色卡会点名要，缺了就出空图
+       缺数据槽的视图 → 返回 R22 占位框，明说"缺 XX 数据，未绘制"，绝不补假数
+    F. 修原 bug：echarts.connect(brushGroup) 的 brushGroup 从未定义 → 改字符串 'brushGroup'
+       （你上一版已自行修好，这里保留你的修法）
+    G. 底部 .src 来源行动态化（id="srcLine"），加载完写真实来源或占位警告
+
+  【接口对齐（与 SKILL.md / references/ / data.json / 后续 4 个角色页）】
+    · RULE_FILES 7 项 ↔ SKILL.md 三节知识库表 ↔ 7 个 md 文件名，完全一致
+    · CHK_KEYWORDS 33 个受控自查关键词 ↔ 每个 md 的「自查：」首词，loadRules 会校验
+    · ruleRefs() 理由卡的「R编号+出处」从 RULES 查表生成（改 md → 刷新 → 理由卡跟着变）
+    · VIEW_REGISTRY 共 15 个视图；数据齐备后 4 个角色专属视图也真实绘制（缺槽才 R22 占位）
+    · views 名 ↔ KIT 四张角色卡 ↔ makeSystem 的可用视图名单，三处一致
+    · 字段契约：data.json 的 stock.rows / industries / index.rows / breadth / flow
+      + index.rows[].amount / stocks.multi / announcements / events 四个扩展槽
+    · window.StockVis / window.rulesLoader 对外暴露，4 个角色页直接复用
+
+  【本轮补齐的 4 项（用户试用反馈）】
+    H. 三态布局：body.landing（空白页，标题+对话框居中）→ 首次 send 切 body.chatting
+       （标题上移贴顶、对话框 fixed 下移到底、#chat 撑满中间）；onload 不再渲染首屏视图
+    I. 先问后画：角色由 data-role 判定不问；首轮起追问 4 项（决策 / 数据范围 / 场景 / 专业程度），
+       每轮 ask≤3；4 项齐后输出 What–Why–How 到 confirm 字段；用户确认前前端硬拦截 views（R04）
+    J. 确认后 views≥3（不足自动用角色卡已满足 needs 的视图补齐）；每图注入 brush+brushLink+
+       toolbox+emphasis，同轮实例 echarts.connect('brushGroup') → 至少 1 组刷选联动；
+       理由卡交互行按真实启用项列出 Yi 七类≥3 类（R25–R29），不再写死文案
+    K. setup 弹窗不再遮挡初始空白页：首次点发送才要 Key；boot() 不产生任何对话气泡
+
+  【本轮修订（版本信息上网页）】
+    ★ 网页必须显示【版本号】与【修改时间】：VERSION='2.0'、MODIFIED_AT='2026-12-29 04:46 CST'
+      为唯一来源，同步渲染到 #buildbar 横幅 / #rulebar 状态条 / 每张理由卡自查行；
+      以后每次修订先改这两个常量，页面三处自动一致。
+
+【本轮修订 4 项（四类选三类 / 标题注释 / 合理联动 / 验明正身）】
+    W. 提问规格按用户原话重定：需确认的只有 4 类（A 决策 / B 数据范围含标的·时间跨度·粒度 /
+       C 使用场景 / D 专业程度），从中选 3 类，ask 恰好 3 条、每条一类、一句一个问号。
+       删掉上一版按疑问词截断的兜底——它会把合法的数据范围那句截残成只剩标的。
+    X. 加显眼 #buildbar 横幅（BUILD 20261229-d · v4），打开即验明正身；
+       状态条与理由卡同步升 v4。可加 ?v=20261229e 绕过缓存。
+    Y. LINK_GROUP 语义联动：date（共享交易日轴）/ industry（共享行业维度）/ cross（不联动）。
+       只在同组且组内≥2 张可框选图时 connect('link_'+组)，不再整轮无差别 connect；
+       理由卡新增「联动组」行写明组名、同组张数、共同维度。
+    Z. 每个 option 注入 title.text + title.subtext 图内注释（CHART_NOTE 按视图给口径/零基线等），
+       理由卡新增「图内注释」行；用 subtext 避免与 isR22 占位判据冲突。
+
+【本轮修订 2 项（试用反馈）】
+    L. 修 addBubble() 漏掉的 b.className='bubble'：此前用户/AI 消息虽入 DOM 但无气泡样式，
+       视觉上"发送的文字框没显示"。补回后 .msg.user .bubble / .msg.ai .bubble 均生效。
+    M. 取消"关键词口令式确认"：删除 send() 里的 /确认|可以|开始|.../ 正则。
+       等待确认阶段把状态与用户原话交给模型，由模型理解自然语言意图，在 vis JSON 里给
+       "decision": confirmed|revise|clarify；前端只认 decision（含一处兜底），不再猜关键词。
+       用户可说"行，就按这个来""这个方案 OK 但第2张换散点""先别画，改下时间范围"。
+
+  【本轮修订（试用反馈：确认太人机、问了两轮）】
+    N. 只问一次：新增 askedOnce 状态，首轮用 2 个问题（<3，最多不超过3）把 4 项信息合并问完；
+       禁止任何第二轮追问，模型再给 ask 时前端忽略。每轮≤3 的限制不再被"拆两轮"架空。
+    O. 确认改人话：不再显示"任务抽象 What–Why–How（R01–R05）"表格/标题/规则号，
+       直接显示模型给的"懂了，您想要的是……，对吗？"；内部仍按 R01–R05 完成抽象（规则引用不丢）。
+       用户确认句之后若没提新需求（含简单肯定、嗯、对、就这样）→ decision=confirmed → 生成视图；
+       提了新需求 → decision=revise → 给更新后的人话确认句，仍不出图。
+
+  【本轮修订（试用反馈：反驳后应重新确认、直到点头才生成）】
+    P. 新增 userIntent=affirm|modify：等待确认阶段由模型显式判定用户是否引入新需求；
+       新增/反驳/纠正一律 decision=revise + userIntent=modify，并给出【更新后的】人话确认句。
+    Q. 前端"反驳优先"硬闸门：只要 decision=revise / userIntent=modify / 带新 confirm 句，
+       立即重置 confirmed=false、awaitingConfirm=true，显示更新后的确认句并 return（不出图）；
+       出图之后用户再反驳也回到该状态（对应 7 步 1 回环第⑦步）。
+    R. 删除"漏 decision 但 views≥3 带 reasonCard"的兜底放行，改为不出图 + 人话等待；
+       另加保守强反驳护栏（"不是A是B/换成/改成/调整为…"）防模型把反驳误判成确认。
+       护栏只识别改动语义，不要求用户说任何固定口令。
+
+  【本轮修订（试用反馈：首页也要能跳转）】
+    S. body.landing 不再隐藏 .rolebar：初始空白页在标题上方显示一排"角色跳转胶囊"，
+       4 个链接与 chatting 态完全一致；当前角色链接由 JS 标 .current 高亮。
+       样式只作用于 landing，chatting 态 rolebar 维持原样（白底横条）。
+    T. 用户本机看不到跳转：把胶囊用 order:-1 排到蓝色标题卡片【上方】并加大字号/间距，
+       不再藏在卡片与输入框的窄缝里；状态条追加版本标记「首页跳转 v2」，
+       刷新后一眼可判断打开的是不是新文件（排除浏览器缓存/未覆盖旧包）。
+
+  【本轮修订（试用反馈：提问塞多信息 / 旧字段名假 R22 / 自查红色却输出）】
+    X. 提问改为【一问一信息点】：SYSTEM 与 send() 均规定 ask 最多 3 条、每条只问一个信息点、
+       禁止一句多个问号；角色由 data-role 判定不问；没轮到问的信息在"懂了，您想要的是……，对吗？"
+       人话确认句里按默认取值陈述出来让用户一次点头，不另开第二轮。前端对单句多问号截断到第一问。
+    Y. 字段白名单归一化 normalizeSpec()：作业一旧字段名（DATA.fundFlow / netInflow / mainNet 等）
+       映射为引擎契约（DATA.flow / v）；未知 source 回退注册表 src。SYSTEM 明列允许的 source/yField，
+       禁止旧名。drawHBar 改按数据源判单位（行业涨跌幅=% / 市值与资金流=亿元），不靠 yField。
+    Z. ★阶段⑥自查真回环：selfCheck 只返回真问题（带 ⚠），"已核对"说明句不再染红；
+       R22 占位框本身算未通过。新增 checkAll() / generateChecked() / callModel()：
+       自查未过 → 把命中的问题反馈给 DeepSeek 回到第③步重新生成 → 再次自查（旧版上限，已废除）；
+       renderViews 加防御闸门只渲染 problems 为空的视图，最终【只输出通过自查的图】，
+       两轮后仍有未通过者拦下并明说，不输出占位框/坏图。理由卡自查行统一为绿色通过文案。
+
+  【本轮修订（数据齐备后接通引擎与 Agent）】
+    U. 4 个角色专属视图由 R22 占位改为真实绘图（全部吃 data.json 真实值）：
+       index_amount→drawAmount（43 条成交额柱状，R17 零基线）；
+       corr_heatmap→drawCorr（6 只标的共同交易日日收益 Pearson 矩阵，R15 发散色/R24）；
+       ann_overlay→drawAnnOverlay（K线 markPoint + 公告注释列表，R33，不判利好利空）；
+       event_timeline→drawTimeline（17 条事件按日期时间轴，R30，不做情感判定）。
+       slotOK 新增对应 4 个扩展槽检查；注册表 draw/src/rule/hides 与默认标题同步更新。
+    V. Agent 真正看到满配数据：buildFacts 增补成交额 / 多标的 / 公告 / 事件摘要，
+       flow 行明确为「行业板块净流入」口径；makeSystem 可用视图名单收齐 15 个（删去"数据不足"句）。
+       事实摘要每轮随 user message 发给 DeepSeek，模型只选视图+写理由卡，数字只能原样引用。
+    W. 页脚来源行补 sources 明细块数与降级口径提示；selfCheck 豁免 ann_overlay 的双 grid
+       金融标准布局（避免误报 R21 双Y轴）。四角色页由 生成角色页.py 重新同步。
+  ============================================================================
+-->
+<title>股票可视化设计 Agent · 量化员</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+  :root{--red:#c0392b;--green:#1e8449;--bg:#f5f6f8;--card:#fff;--line:#e2e6ea;--accent:#2c5f8a}
+  *{box-sizing:border-box}body{margin:0;font-family:"Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:#222}
+  header{background:linear-gradient(90deg,#2c3e50,#2c5f8a);color:#fff;padding:14px 20px}
+  header h1{margin:0;font-size:19px}header .sub{font-size:12px;opacity:.9;margin-top:3px}
+  .rolebar{background:#fff;border-bottom:1px solid var(--line);padding:6px 20px;font-size:13px}
+  .rolebar a{margin-right:14px;color:var(--accent);text-decoration:none}.rolebar b{color:#c0392b}
+  /* ★新增：规则/数据状态条——答辩时看这一行就知道是不是实时 fetch */
+  #rulebar{font-size:12px;padding:5px 20px;border-bottom:1px solid var(--line);background:#f0f7f0;color:#1e8449}
+  #rulebar.err{background:#fdecea;color:#c0392b}
+  #rulebar b{font-family:monospace}
+  #chat{max-width:960px;margin:0 auto;padding:16px 14px 120px}
+  .msg{margin:12px 0;display:flex}.msg.user{justify-content:flex-end}.msg.ai{justify-content:flex-start}
+  .bubble{max-width:88%;padding:10px 13px;border-radius:10px;line-height:1.7;font-size:14px;white-space:pre-wrap;word-break:break-word}
+  .msg.user .bubble{background:var(--accent);color:#fff;border-bottom-right-radius:2px}
+  .msg.ai .bubble{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:2px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  .chartwrap{max-width:88%;margin:8px 0}
+  .chartbox{width:100%;height:360px;background:#fff;border:1px solid var(--line);border-radius:10px}
+  .reason{margin-top:6px;background:#fffaf0;border:1px solid #f0d98a;border-left:4px solid #d4a017;border-radius:8px;padding:8px 11px;font-size:12.5px;line-height:1.8}
+  .reason b{color:#8a6d00}.reason .tag{display:inline-block;background:#2c5f8a;color:#fff;border-radius:4px;padding:0 5px;font-size:11px;margin-right:3px}
+  .warn{background:#fdecea;border-left-color:#c0392b}
+  #bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:8px 10px;display:flex;gap:6px;max-width:960px;margin:0 auto}
+  #q{flex:1;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:14px}
+  button{padding:0 16px;border:0;background:var(--accent);color:#fff;border-radius:8px;cursor:pointer;font-size:14px}
+  button.ghost{background:#666}
+  .setup{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:99}
+  .setup .box{background:#fff;padding:22px;border-radius:12px;width:min(440px,92%);font-size:13px;line-height:2}
+  .setup input,.setup select{width:100%;padding:7px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+  .fatal{max-width:88%;margin:10px auto;background:#fdecea;border:1px solid #c0392b;border-left:5px solid #c0392b;border-radius:8px;padding:12px 14px;font-size:13.5px;line-height:1.9;color:#7b241c}
+  .fatal code{background:#fff;padding:1px 4px;border-radius:3px}
+  .src{font-size:11px;color:#666;text-align:center;padding:6px}
+  /* 显眼版本横幅：不用看小字/不用开 Console，打开即知是不是新文件 */
+  #buildbar{position:sticky;top:0;z-index:60;background:linear-gradient(90deg,#0f6b4f,#12876a);
+    color:#fff;font-size:13px;font-weight:bold;letter-spacing:.3px;text-align:center;
+    padding:7px 12px;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+  #buildbar span{opacity:.85;font-weight:normal;font-size:11.5px;margin-left:10px}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid #ccc;border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
+  /* ★三态布局（需求4）：landing=标题与对话框居中空白页；chatting=标题贴顶/对话框贴底/中间对话 */
+  body.landing{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:0 16px}
+  body.landing #chat,body.landing .src{display:none}
+  /* ★首页角色跳转：胶囊按钮，位于标题上方；当前角色高亮 */
+  /* 固定定位：不参与 body.landing 的 flex 居中流，股民窄屏也不会被挤掉/挤出视口 */
+  body.landing .rolebar{display:block;position:fixed;top:38px;left:0;right:0;z-index:55;
+    background:rgba(245,246,248,.96);border:0;border-bottom:1px solid var(--line);
+    padding:7px 8px;margin:0;text-align:center;font-size:12.5px;font-weight:bold;color:#4a5a6a}
+  body.landing .rolebar a{display:inline-block;margin:0 3px;padding:7px 14px;border:1px solid var(--line);
+    border-radius:22px;background:#fff;color:var(--accent);font-size:12.5px;font-weight:normal;
+    box-shadow:0 2px 8px rgba(0,0,0,.07)}
+  /* 股民手机竖屏：胶囊再收窄，4 个一行放得下 */
+  body[data-role="retail"].landing .rolebar a{padding:6px 9px;font-size:11.5px;margin:0 2px}
+  body[data-role="retail"].landing .rolebar{font-size:11.5px}
+  body.landing .rolebar a:hover{border-color:var(--accent)}
+  .rolebar a.current{background:var(--accent)!important;color:#fff!important;border-color:var(--accent)!important}
+  body.landing #rulebar{position:absolute;top:0;left:0;right:0;text-align:center;border-bottom:0;background:transparent}
+  body.landing header{width:min(960px,100%);border-radius:14px;text-align:center;padding:30px 24px 24px;margin-bottom:22px}
+  body.landing header h1{font-size:26px;line-height:1.5}
+  body.landing header .sub{font-size:13px;margin-top:10px;line-height:1.8}
+  body.landing #bar{position:static;max-width:760px;width:100%;border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 22px rgba(0,0,0,.08);padding:10px;gap:8px}
+  body.landing #q{font-size:15px;padding:12px}
+  .landing-tip{display:none}
+  body.landing .landing-tip{display:block;font-size:12px;opacity:.9;margin-top:14px;line-height:1.9}
+  body.chatting{display:block}
+  body.chatting header{border-radius:0;text-align:left;padding:14px 20px;margin:0}
+  body.chatting header h1{font-size:19px}
+  body.chatting #chat{display:block}
+  body.chatting #bar{position:fixed;left:0;right:0;bottom:0;max-width:960px;margin:0 auto}
+  .brush-hint{font-size:11px;color:#8a6d00;background:#fff4cf;border-radius:4px;padding:1px 5px;margin-left:4px}
+  /* 联动视图组提示条：醒目、紧贴参与联动的第一张图 */
+  .linkbar{background:#eaf3f8;border:1px solid #9dc3dc;border-left:5px solid var(--accent);
+    border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.9;color:#234b68}
+</style>
+
+<!-- 角色布局差异（同一段 CSS 插入 4 页，靠 body[data-role] 自动分流；引擎零改动） -->
+<style>
+  /* 券商：盯盘大屏（整体市场视角，SKILL 第五节） */
+  body[data-role="broker"] #chat{max-width:1400px}
+  body[data-role="broker"] .chartwrap{max-width:94%}
+  body[data-role="broker"] .chartbox{height:420px}
+  body[data-role="broker"] #bar{max-width:1400px}
+  body[data-role="broker"] header .sub{font-size:13px}
+  /* 量化研究员：桌面研报、可导出（toolbox 已含 saveAsImage / dataView） */
+  body[data-role="quant"] #chat{max-width:1200px}
+  body[data-role="quant"] .chartbox{height:380px}
+  body[data-role="quant"] #bar{max-width:1200px}
+  /* 普通股民：手机竖屏、马提尼杯（结论先行、少术语） */
+  body[data-role="retail"] #chat{max-width:480px;padding:12px 10px 120px}
+  body[data-role="retail"] .chartwrap{max-width:100%}
+  body[data-role="retail"] .chartbox{height:280px}
+  body[data-role="retail"] #bar{max-width:480px}
+  body[data-role="retail"] .bubble{max-width:94%;font-size:13px}
+  body[data-role="retail"] header h1{font-size:16px}
+  body[data-role="retail"] .reason{font-size:11.5px}
+  body[data-role="retail"].landing header h1{font-size:21px}
+  /* 财经记者：scrollytelling 叙事（R30/R31） */
+  body[data-role="reporter"] #chat{max-width:880px}
+  body[data-role="reporter"] .chartbox{height:400px}
+</style>
+</head>
+<body class="landing" data-role="quant">
+<div id="buildbar">版本 2.15 ｜ 修改时间 2026-12-29 19:52 CST ｜ 自查无限回环 · 两轮提问 · 联动最低标准 · 聊天记录内联 ECharts · 导出视图闭包修复 <span>版本号与修改时间来自 roles/version.md</span></div>
+<header>
+  <h1>📊 股票可视化设计 Agent — <span id="hRole">财经记者</span></h1>
+  <div class="sub">对话式 · 多视图联动 · 每图附设计理由卡 ｜ 模型：deepseek-chat（api.deepseek.com 浏览器直连）｜ 数字只来自 ../data.json，不编造</div>
+  <div class="landing-tip">开始提问后，我会从 4 句固定问句里挑 3 句、一句一问；角色已由本页面判定。确认需求后才出图。</div>
+</header>
+<div class="rolebar">
+  切换角色界面： <a href="01_券商.html">券商</a> <a href="02_量化员.html">量化员</a> <a href="03_股民.html">股民</a> <a href="04_财经记者.html">财经记者</a>（当前：<b id="curRole">财经记者</b>）
+</div>
+<!-- ★新增：状态条——答辩现场看这里。绿=实时fetch成功；红=失败且不回退 -->
+<div id="rulebar">⏳ 正在读取 <b>../data.json</b> 与 <b>../references/ 7 个 md</b> …</div>
+
+<!-- 首次设置：只填 DeepSeek 一个 Key，配置存 localStorage，不写进源码（原样保留） -->
+<div class="setup" id="setup">
+  <div class="box">
+    <b>⚙️ 首次使用：填你的 DeepSeek API Key（只存本机浏览器，不上传）</b>
+    <div style="font-size:11px;color:#0a0;margin:4px 0">
+      ✅ DeepSeek 官方接口 <code>api.deepseek.com</code> 支持浏览器直连，纯静态页无需任何服务器/代理。
+    </div>
+    <fieldset style="border:1px solid #2c5f8a;margin:6px 0;padding:6px">
+      <legend><b>DeepSeek 官方直连</b></legend>
+      接口: <input id="ep1" value="https://api.deepseek.com/v1/chat/completions" style="width:88%"><br>
+      模型: <input id="md1" value="deepseek-chat">
+      Key: <input id="key1" type="password" placeholder="sk-... （DeepSeek 开放平台申请）">
+      <div style="font-size:11px;color:#666">领取：platform.deepseek.com → API Keys。</div>
+    </fieldset>
+    <button onclick="saveSetup()">保存并开始</button>
+    <div style="font-size:11px;color:#888;margin-top:6px">
+      安全：Key 只存本机 localStorage。发布到 GitHub Pages 时<b>不要</b>把你自己 Key 写进源码。
+    </div>
+  </div>
+</div>
+
+<div id="chat"></div>
+<div id="bar">
+  <input id="q" placeholder="先说说你想看什么，例如：这周有没有异动的股票？用图告诉我，并说明为什么这么画" onkeydown="if(event.key==='Enter')send()">
+  <button onclick="send()">发送</button>
+  <button class="ghost" onclick="preset()">示例</button>
+  <button class="ghost" onclick="exportChat()">导出聊天记录</button>
+</div>
+<div class="src" id="srcLine">数据来源：正在读取 ../data.json …</div>
+
+<script>
+/* ============================================================================
+   0. 角色配置表（改动 D）★这是 output/ 四个页面唯一需要"各自不同"的东西
+   ----------------------------------------------------------------------------
+   引擎不为角色写 if。页面只要在 <body data-role="..."> 声明自己是誰，
+   或在引入本文件前写 window.ROLE_KIT = {...} 覆盖下面任一项。
+   views 里点名的必须是 VIEW_REGISTRY 的键；引擎按 needs 检查数据槽，缺槽→R22占位。
+   ========================================================================== */
+const KIT = {
+  broker:   {label:'券商',   layout:'desktop', narrative:'作者驱动 + 风险告警(R31)',
+             views:['industry_treemap','index_amount','breadth_pie','fund_flow_bar','index_line'],
+             preset:'今天A股整体格局如何？哪个行业市值最大、哪个涨得最多？用图给我，并说明为什么这么画。'},
+  quant:    {label:'量化员', layout:'desktop', narrative:'读者驱动，数字精确(R32)',
+             views:['return_hist','corr_heatmap','drawdown_line','scatter_vol_chg','index_compare'],
+             preset:'分析宁德时代近30个交易日的收益分布、最大回撤和量价关系，并说明为什么这么画。'},
+  retail:   {label:'股民',   layout:'mobile',  narrative:'马提尼杯：结论先行(R31)',
+             views:['candlestick_volume','ann_overlay','index_compare'],
+             preset:'我持有的宁德时代这几天怎么样？跟创业板比谁强？用图告诉我，并说明为什么这么画。'},
+  reporter: {label:'财经记者',layout:'scroll', narrative:'作者驱动叙事 + 结论式标题(R30+R31)',
+             views:['anomaly_rank','event_timeline','industry_bar','scatter_vol_chg'],
+             preset:'这周A股哪个板块最异常？有没有值得报道的个股异动？用图告诉我，并说明为什么这么画。'}
+};
+const ROLE_KEY = document.body.dataset.role || 'reporter';
+const ROLE_OBJ = (window.ROLE_KIT && window.ROLE_KIT[ROLE_KEY]) || KIT[ROLE_KEY] || KIT.reporter;
+const ROLE = ROLE_OBJ.label + '：' + ({
+  broker:'你要为券商投顾/营业部提供当日市场格局与风险提示，读者是专业但忙碌的投顾，需要一眼看到全局结构与异常。',
+  quant:'你要为量化研究员提供可复算的统计视图，读者是专业人士，需要精确数字、分布与风险度量，反感结论先行。',
+  retail:'你要为普通股民解释他手里的股票这几天发生了什么，读者非专业、手机竖屏看，需要一句话结论 + 最少术语。',
+  reporter:'你要从股票/市场数据里找出可报道的故事（异常个股、板块异动），读者是普通大众，需要结论先行、带注释的叙事。'
+}[ROLE_KEY] || '');
+document.getElementById('hRole').textContent = ROLE_OBJ.label;
+document.getElementById('curRole').textContent = ROLE_OBJ.label;
+// ★首页/对话页通用的角色跳转：高亮当前所在页面对应的那个链接
+try{
+  const here=decodeURIComponent((location.pathname||'').split('/').pop()||'');
+  document.querySelectorAll('.rolebar a').forEach(a=>{
+    if(decodeURIComponent(a.getAttribute('href')||'')===here) a.classList.add('current');
+  });
+}catch(e){}
+
+/* ============================================================================
+   0. 版本信息：每次修订必须同时更新 VERSION / MODIFIED_AT，并同步渲染到
+       ① 顶部 #buildbar 横幅  ② #rulebar 状态条  ③ 每张理由卡自查行
+      —— 网页上必须显示版本号与修改时间，便于确认打开的是哪一版。
+   ========================================================================== */
+/* ★版本信息外置：唯一来源是 output/roles/version.md，每次打开网页 fetch 套用。
+   下面三个 let 只是"配置尚未载入"时的兜底，loadRoleConfig 成功后整体覆盖。
+   升版本/改时间/改横幅说明 → 只改 version.md，四个 html 一个字都不用碰。 */
+let VERSION='2.15';
+let MODIFIED_AT='2026-12-29 19:52 CST';
+let VERSION_TEXT='版本 '+VERSION+' ｜ 修改时间 '+MODIFIED_AT;
+let BANNER_NOTE='自查无限回环 · 两轮提问 · 角色 md 驱动 · 联动最低标准 · 聊天记录内联 ECharts · 导出视图闭包修复';
+function renderVersionBar(){
+  const b=document.getElementById('buildbar');
+  if(b) b.innerHTML=VERSION_TEXT+' ｜ '+escapeHtml(BANNER_NOTE)+
+    ' <span>版本号与修改时间来自 roles/version.md，每次打开自动套用</span>';
+}
+renderVersionBar();
+
+/* ============================================================================
+   0b. 角色配置外置（2.7）：每个角色一份 md + 全局 version.md
+   ----------------------------------------------------------------------------
+   页面按 <body data-role> 只 fetch 自己那份，和 7 个规则 md 分通道：
+   规则 md → 33 条解析管线（编号/五字段/自查关键词契约不动）；
+   角色 md → 纯配置：轮1/轮2 问句、默认视图、联动组、标题前缀、专业程度默认值。
+   md 是文本配置，引擎能力（绘图/自查/状态机/一对多联动）仍在 html 内。
+   ★失败时明确红框报错，不静默回退内置表（路线B）。
+   ========================================================================== */
+const ROLE_MD={broker:'券商',quant:'量化员',retail:'股民',reporter:'财经记者'};
+const ROLE_CFG_BASE='roles/';           // 页面位于 output/ 下
+let CFG_FROM='', CFG_ROLE_FILE='', CFG_NOTE='';
+const csv=v=>String(v||'').split(/[,，]/).map(x=>x.trim()).filter(Boolean);
+function parseRoleMarkdown(t){
+  const o={},lines=t.replace(/\r/g,'').split('\n'); let key=null;
+  for(const ln of lines){
+    let m=ln.match(/^([^\s#][^：:]*)\s*[：:]\s*(.*)$/);
+    if(m){ key=m[1].trim(); const v=m[2].trim(); o[key]=v||[]; continue; }
+    if((m=ln.match(/^\s*-\s+(.+)$/))&&key){ if(!Array.isArray(o[key]))o[key]=[]; o[key].push(m[1].trim()); }
+  }
+  return o;
+}
+async function fetchCfg(name){
+  const r=await fetch(ROLE_CFG_BASE+name+'.md',{cache:'no-store'});
+  if(!r.ok) throw new Error(name+'.md → HTTP '+r.status);
+  return parseRoleMarkdown(await r.text());
+}
+async function loadRoleConfig(){
+  const bar=document.getElementById('rulebar');
+  try{
+    const g=await fetchCfg('version');
+    const c=await fetchCfg(ROLE_MD[ROLE_KEY]||ROLE_MD.reporter);
+    // 全局常量（version.md 为唯一来源）
+    if(g['版本']) VERSION=String(g['版本']);
+    if(g['修改时间']) MODIFIED_AT=String(g['修改时间']);
+    VERSION_TEXT='版本 '+VERSION+' ｜ 修改时间 '+MODIFIED_AT;
+    if(g['横幅说明']) BANNER_NOTE=String(g['横幅说明']);
+    if(!Array.isArray(g['市场清单'])&&g['市场清单']) MARKET_VIEWS=csv(g['市场清单']);
+    if(!Array.isArray(g['个股专属'])&&g['个股专属']) STOCK_ONLY=csv(g['个股专属']);
+    if(!Array.isArray(g['市场触发词'])&&g['市场触发词']) MARKET_TRIGGERS=csv(g['市场触发词']);
+    renderVersionBar();
+    // 角色差异
+    const q1=Array.isArray(c['轮1问句'])?c['轮1问句']:[];
+    const q2=Array.isArray(c['轮2追问'])?c['轮2追问']:[];
+    if(q1.length) ASK_BANK=q1;
+    ASK_FOLLOWUP=q2;
+    if(!Array.isArray(c['默认视图'])&&c['默认视图']) ROLE_OBJ.views=csv(c['默认视图']);
+    if(Array.isArray(c['联动组'])&&c['联动组'].length){
+      DATE_LINK_GROUPS=c['联动组'].map(x=>{const a=String(x).split('|').map(y=>y.trim());
+        return {id:a[0],slot:a[1],field:a[2],bucket:a[3],name:a[4]||a[2]};});
+    }
+    TITLE_PREFIX={指数:String(c['标题前缀_指数']||''),行业:String(c['标题前缀_行业']||''),市场:String(c['标题前缀_市场']||'')};
+    if(c['专业程度默认']) ROLE_DEFAULT_PRO[ROLE_KEY]=String(c['专业程度默认']);
+    CFG_ROLE_FILE=(ROLE_MD[ROLE_KEY]||ROLE_MD.reporter)+'.md';
+    CFG_FROM='fetch';
+    CFG_NOTE='角色配置：<b>fetch（'+escapeHtml(CFG_ROLE_FILE)+' + version.md）</b> ｜ 轮2追问 '+ASK_FOLLOWUP.length+
+      ' 句 ｜ 联动组 '+DATE_LINK_GROUPS.length+' ｜ '+VERSION_TEXT;
+    // 状态条里旧的版本串一并换成 md 里的版本，再追加配置证据
+    bar.innerHTML=bar.innerHTML.replace(/版本 [\d.]+ ｜ 修改时间 [^<]*/,VERSION_TEXT)+
+      ' ｜ <span style="color:#1e8449">'+CFG_NOTE+'</span>';
+    return true;
+  }catch(e){
+    bar.className='err';
+    bar.innerHTML='❌ <b>角色配置载入失败</b>：'+escapeHtml(e.message)+
+      '。<br>请确认 <code>output/roles/</code> 下有 <code>version.md</code> 与 <code>'+
+      escapeHtml(ROLE_MD[ROLE_KEY]||ROLE_MD.reporter)+'.md</code>，并通过 <code>http.server</code> 打开（不静默回退内置表）。';
+    return false;
+  }
+}
+
+/* ============================================================================
+   1. 规则库：运行时实时解析 references/ 的 7 个 md（改动 B · 路线B 核心）
+   ----------------------------------------------------------------------------
+   RULE_FILES 顺序与 SKILL.md「知识库」表、rules 指纹表三处一致（已核对）。
+   解析规则：以 /^###\s*(R\d\d)/ 起一条，读到下一个 ### 为止；
+   块内用 /^\s*(条件|做法|理由|出处|自查)\s*[：:]/ 抽五要素。纯文本，用户可直接改 md。
+   ========================================================================== */
+const RULE_BASE = '../references/';
+const RULE_FILES = [
+  {f:'task-abstraction', t:'任务与数据抽象', ids:'R01–R05'},
+  {f:'encoding',         t:'视觉编码',       ids:'R06,R07,R11,R12'},
+  {f:'perception',       t:'感知',           ids:'R08–R10'},
+  {f:'color',            t:'颜色',           ids:'R13–R16'},
+  {f:'dark-patterns',    t:'误导式展示自查', ids:'R17–R24'},
+  {f:'interaction',      t:'交互',           ids:'R25–R29'},
+  {f:'narrative',        t:'叙事',           ids:'R30–R33'}
+];
+const CHK_KEYWORDS = [
+  'fieldType','taskClass','whatWhyHow','confirmFirst','distType',          // R01–R05
+  'channelRank','partToWhole','kline','corr',                              // R06,R07,R11,R12
+  'areaUnder','preattentive','gestalt',                                    // R08–R10
+  'catPalette','redGreen','seqDivPalette','colorblind',                    // R13–R16
+  'zeroBaseline','truncatedAxis','logAxis','aspect45','dualAxis',          // R17–R24
+  'noFabricate','noEmotionWord','noFalseCorr',
+  'overviewFirst','brushing','threeIntents','execGap','evalGap',           // R25–R29
+  'genre','martini','readerDriver','titleRemark'                           // R30–R33
+];
+let RULES = [];          // [{id,name,cond,how,why,src,chk,file}]
+let RULES_FROM = '';     // 'fetch' 成功 / '' 失败（★不设 builtin 回退）
+
+function parseRulesMarkdown(text, fname){
+  const out=[]; const lines=text.replace(/\r/g,'').split('\n');
+  let cur=null;
+  const flush=()=>{ if(cur && cur.id && /^R\d\d$/.test(cur.id)){
+      cur.name=(cur.name||'').replace(/[｜|].*$/,'').trim();
+      // 容错：缺字段时留空串，由调用方统计缺项，不猜、不补
+      ['cond','how','why','src','chk'].forEach(k=>{ if(cur[k]==null) cur[k]=''; });
+      cur.file=fname; out.push(cur);} cur=null; };
+  for(const ln of lines){
+    const h=ln.match(/^#{2,4}\s*(R\d\d)\s*[｜|]\s*(.+)$/);
+    if(h){ flush(); cur={id:h[1], name:h[2].trim()}; continue; }
+    if(cur===null) continue;
+    let m;
+    if((m=ln.match(/^\s*条件\s*[：:]\s*(.+)$/))) {cur.cond=m[1].trim();continue;}
+    if((m=ln.match(/^\s*做法\s*[：:]\s*(.+)$/))) {cur.how =m[1].trim();continue;}
+    if((m=ln.match(/^\s*理由\s*[：:]\s*(.+)$/))) {cur.why =m[1].trim();continue;}
+    if((m=ln.match(/^\s*出处\s*[：:]\s*(.+)$/))) {cur.src =m[1].trim();continue;}
+    if((m=ln.match(/^\s*自查\s*[：:]\s*(.+)$/))) {cur.chk =m[1].trim();continue;}
+  }
+  flush(); return out;
+}
+
+async function loadRules(){
+  const bar=document.getElementById('rulebar'); const errs=[];
+  for(const {f,t,ids} of RULE_FILES){
+    let r;
+    try{ r=await fetch(RULE_BASE+f+'.md',{cache:'no-store'}); }
+    catch(e){ errs.push(f+'.md 网络/CORS 失败（多半是双击 file:// 打开）'); continue; }
+    if(!r.ok){ errs.push(f+'.md → HTTP '+r.status); continue; }
+    const got=parseRulesMarkdown(await r.text(), f+'.md');
+    RULES=RULES.concat(got);
+  }
+  if(!RULES.length){
+    bar.className='err';
+    bar.innerHTML='❌ <b>规则库载入失败</b>：'+escapeHtml(errs.join('；'))+
+      '。<br>路线B 不提供内置回退——请用 <code>python3 -m http.server 8000</code> 后在 '+
+      '<code>http://localhost:8000/output/04_财经记者.html</code> 打开，并确认 references/ 下 7 个 md 存在。';
+    return false;
+  }
+  const miss=[]; for(let i=1;i<=33;i++){const id='R'+String(i).padStart(2,'0'); if(!RULES.some(x=>x.id===id))miss.push(id);}
+  const noSrc=RULES.filter(x=>!x.src).map(x=>x.id);
+  const badChk=RULES.filter(x=>!CHK_KEYWORDS.includes((x.chk||'').split(/\s+/)[0])).map(x=>x.id+':'+((x.chk||'空').split(/\s+/)[0]));
+  const badFields=RULES.filter(x=>!x.cond||!x.how||!x.why||!x.src||!x.chk).map(x=>x.id);
+  RULES_FROM='fetch';
+  const bad=miss.length||noSrc.length||badChk.length||badFields.length||errs.length;
+  bar.className=bad?'err':'';
+  bar.innerHTML=(bad?'⚠️ ':'✅ ')+
+    '规则库来源：<b>'+RULES_FROM+'（运行时逐条解析 references/ 7 个 md）</b> ｜ 共 <b>'+RULES.length+'</b> 条'+
+    (miss.length?' ｜ <span style="color:#c0392b">缺号 '+miss.join(',')+'</span>':' ｜ R01–R33 齐全')+
+    (noSrc.length?' ｜ <span style="color:#c0392b">缺出处 '+noSrc.join(',')+'</span>':' ｜ 出处齐全')+
+    (errs.length?' ｜ <span style="color:#c0392b">失败: '+escapeHtml(errs.join(','))+'</span>':'')+
+    (badChk.length?' ｜ <span style="color:#c0392b">自查关键词未受控 '+badChk.join(',')+'</span>':' ｜ 自查关键词 33/33 受控')+
+    (badFields.length?' ｜ <span style="color:#c0392b">五字段缺失 '+badFields.join(',')+'</span>':' ｜ 五字段齐全')+
+    ' ｜ <span style="color:#1e8449">'+VERSION_TEXT+'</span>';
+  return true;   // 命中问题只标红提示，不静默回退、不丢规则
+}
+function ruleText(){ // 拼进 SYSTEM 的规则段（每条一行，模型照着引用 R##）
+  return RULES.map(x=>x.id+'｜'+x.name+'｜条件:'+x.cond+'｜做法:'+x.how+'｜理由:'+x.why+'｜出处:'+x.src+'｜自查:'+x.chk).join('\n');
+}
+function ruleById(id){ return RULES.find(x=>x.id===id)||null; }
+function rIds(s){ return String(s||'').match(/R\d\d/g)||[]; }
+/* 理由卡「理由（R编号+出处）」的唯一生成口：全部查 RULES（即 references/ 7 个 md 原文） */
+function ruleRefs(ids){
+  return (ids||[]).map(id=>{const r=ruleById(id);return r?(id+'（'+r.name+'）+ '+r.src):(id+'（references/ 中无此条）');}).join('；');
+}
+
+/* ============================================================================
+   2. 数据加载（改动 A · 删掉 genOHLCV/genIndex，读根目录 data.json）
+   ========================================================================== */
+const DATA_URL = window.DATA_URL || '../data.json';   // 页面在 output/ 下，往上跳一层即根目录
+let DATA = null;
+
+async function loadData(){
+  let r;
+  try{ r=await fetch(DATA_URL,{cache:'no-store'}); }
+  catch(e){ return showFatal('读不到数据文件', 'fetch('+DATA_URL+') 被拦截或文件不存在。<br>请用 <code>python3 -m http.server 8000</code> 在含 data.json 的根目录启动，再访问 <code>http://localhost:8000/output/</code>。<br>双击 file:// 打开时浏览器禁止读本地文件——本页按 R22 选择<b>报错而不是编造数据</b>。'); }
+  if(!r.ok) return showFatal('HTTP '+r.status, '数据文件未找到：'+DATA_URL);
+  try{ DATA=await r.json(); }catch(e){ return showFatal('数据解析失败', DATA_URL+' 不是合法 JSON：'+e.message); }
+  // 字段契约检查（缺槽只警告，buildOption 会对缺槽的视图给 R22 占位）
+  const need=['stock','industries','index','breadth','flow']; const lack=need.filter(k=>!DATA[k]);
+  const sl=document.getElementById('srcLine');
+  const ns=DATA.sources?Object.keys(DATA.sources).length:0;
+  const dg=(DATA.degraded||[]).length;
+  sl.innerHTML='数据来源：<b>'+escapeHtml(DATA.source||DATA_URL)+'</b>'+
+    (DATA._placeholder?' ｜ <b style="color:#c0392b">⚠ 占位示例数据，非真实行情</b>':'')+
+    (ns?' ｜ 来源明细 '+ns+' 块（data.json 的 sources，逐块含获取时间）':'')+
+    (dg?' ｜ <span style="color:#c0392b">降级口径 '+dg+' 处（报告需注明）</span>':'')+
+    (lack.length?' ｜ <span style="color:#c0392b">缺数据槽: '+lack.join(',')+'</span>':'');
+  return true;
+}
+function showFatal(title,detail){
+  const bar=document.getElementById('rulebar'); bar.className='err';
+  bar.innerHTML='❌ <b>'+escapeHtml(title)+'</b>';
+  const d=document.createElement('div'); d.className='fatal';
+  d.innerHTML='<b>⛔ '+escapeHtml(title)+'</b><br>'+detail+'<br><span style="font-size:12px">（R22：数据不完整时明说并停止，不生成替代性假图）</span>';
+  document.getElementById('chat').appendChild(d); logChat('Agent',d.innerHTML,'系统提示');
+  document.getElementById('srcLine').innerHTML='数据来源：读取失败，未绘制任何图';
+  return false;
+}
+
+/* ============================================================================
+   3. 事实摘要（粘贴分析第四节的解法）：JS 用真实数据算好，模型只选图+写理由
+   ----------------------------------------------------------------------------
+   SYSTEM 规定"模型不输出任何具体数字"，那它就不会知道谁涨最多。这里把事实
+   算好塞进 user message，模型才能写出结论式标题，又不可能编数。
+   ========================================================================== */
+function buildFacts(){
+  if(!DATA) return '';
+  const L=[];
+  if(DATA.stock&&DATA.stock.rows&&DATA.stock.rows.length){
+    const rs=DATA.stock.rows, last=rs[rs.length-1], first=rs[0];
+    const rets=rs.map(r=>r.pct);
+    const hi=Math.max(...rs.map(r=>r.high)), lo=Math.min(...rs.map(r=>r.low));
+    // 最大回撤
+    let pk=-1e9,mdd=0,mddAt=''; rs.forEach(r=>{pk=Math.max(pk,r.close);const dd=(r.close/pk-1)*100;if(dd<mdd){mdd=dd;mddAt=r.date;}});
+    L.push('个股 '+DATA.stock.name+'('+DATA.stock.code+')：区间 '+rs[0].date+'→'+last.date+'，'+
+      '首日开'+first.open+'，最新收'+last.close+'，区间涨跌 '+((last.close/first.open-1)*100).toFixed(2)+'%；'+
+      '最高'+hi+' 最低'+lo+'；最大回撤 '+mdd.toFixed(2)+'%（'+mddAt+'）；'+
+      '单日最大涨幅 '+Math.max(...rets).toFixed(2)+'%，单日最大跌幅 '+Math.min(...rets).toFixed(2)+'%；'+
+      '近5日涨跌 '+(last.close/rs[Math.max(0,rs.length-6)].close-1>0?'+':'')+((last.close/rs[Math.max(0,rs.length-6)].close-1)*100).toFixed(2)+'%');
+  }
+  if(DATA.industries&&DATA.industries.length){
+    const s=DATA.industries.slice().sort((a,b)=>b.chg-a.chg);
+    L.push('行业('+DATA.industries.length+'个)：涨幅前3 '+s.slice(0,3).map(x=>x.name+' '+(x.chg>0?'+':'')+x.chg+'%').join('、')+
+      ' ｜ 跌幅前3 '+s.slice(-3).reverse().map(x=>x.name+' '+x.chg+'%').join('、')+
+      ' ｜ 市值最大 '+DATA.industries.reduce((a,b)=>a.cap>b.cap?a:b).name+
+      ' ｜ 上涨 '+DATA.industries.filter(x=>x.chg>0).length+'个 / 下跌 '+DATA.industries.filter(x=>x.chg<0).length+'个');
+  }
+  if(DATA.index&&DATA.index.rows&&DATA.index.rows.length){
+    const a=DATA.index.rows[0].close,b=DATA.index.rows[DATA.index.rows.length-1].close;
+    L.push(DATA.index.name+'（基期100）：'+a+'→'+b+'，'+((b/a-1)*100>0?'+':'')+((b/a-1)*100).toFixed(2)+'%');
+  }
+  const ar=((DATA.index&&DATA.index.rows)||[]).filter(r=>r.amount!=null);
+  if(ar.length) L.push('指数成交额(亿元，'+ar.length+'个交易日)：'+
+    '最大 '+Math.max(...ar.map(r=>r.amount))+'，最新 '+ar[ar.length-1].amount+'（'+ar[ar.length-1].date+'）');
+  if(DATA.breadth) L.push('涨跌家数('+DATA.breadth.date+')：涨'+DATA.breadth.up+' 跌'+DATA.breadth.down+' 平'+DATA.breadth.flat);
+  if(DATA.flow&&DATA.flow.length) L.push('行业板块净流入(亿)：'+DATA.flow.map(x=>x.name+' '+x.v).join('、'));
+  const mc=(DATA.stocks&&DATA.stocks.multi)||{}, codes=Object.keys(mc);
+  if(codes.length>=2) L.push('多标的面板('+codes.length+'只，用于相关矩阵)：'+codes.join('、')+
+    '，各 '+mc[codes[0]].length+' 个交易日；相关≠因果（R24）');
+  if(DATA.announcements&&DATA.announcements.length) L.push('公告 '+DATA.announcements.length+' 条，最近 '+
+    DATA.announcements[0].date+'：'+String(DATA.announcements[0].title||'').slice(0,28));
+  if(DATA.events&&DATA.events.length){
+    const ev=DATA.events.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+    L.push('新闻事件 '+ev.length+' 条，最近 '+ev[0].date+'：'+String(ev[0].title||'').slice(0,28));
+  }
+  if(DATA.factors&&DATA.factors.rows&&DATA.factors.rows.length){
+    const F=DATA.factors;
+    L.push('多因子面板(A类派生)：'+(F.codes||[]).length+' 只 × '+F.date_range[0]+'→'+F.date_range[1]+
+      '，共 '+F.rows.length+' 行；因子 ret1/mom5/mom20/vol20/excess 由真实收盘价确定性派生；相关≠因果（R24）');
+  }
+  if(DATA.backtest&&DATA.backtest.rows&&DATA.backtest.rows.length){
+    const B=DATA.backtest,last=B.rows[B.rows.length-1];
+    L.push('等权组合回测(A类派生)：'+B.rows.length+' 日，基期净值 100，最新净值 '+last.nav+
+      '，最大回撤 '+(B.maxDrawdown*100).toFixed(2)+'%；等权买入持有回算，不含交易成本/滑点，非策略回测');
+  }
+  if(DATA.flow_timeseries&&DATA.flow_timeseries.rows&&DATA.flow_timeseries.rows.length){
+    const F=DATA.flow_timeseries,last=F.rows[F.rows.length-1];
+    L.push('个股主力净流入时间序列(A类派生，亿元)：'+F.rows.length+' 日（'+F.date_range[0]+'→'+F.date_range[1]+
+      '），最新 '+last.mainNet+'，累计 '+last.cum+'，近5日均 '+last.ma5+'；个股口径，不是全市场');
+  }
+  if(DATA.intraday&&DATA.intraday.rows&&DATA.intraday.rows.length){
+    const I=DATA.intraday,ds=[...new Set(I.rows.map(r=>r.date))];
+    L.push('5分钟线(B类 BaoStock，不复权)：'+I.rows.length+' 根 / '+ds.length+' 个交易日（'+ds[0]+'→'+ds[ds.length-1]+
+      '），最新收盘 '+I.rows[I.rows.length-1].close+'；与日线前复权口径不同，不可直接比');
+  }
+  if(DATA.margin&&DATA.margin.unitSuspect) L.push('两融(B类)：'+DATA.margin.rows.length+
+    ' 行，单位口径存疑，★未接入任何视图，禁止引用其数值');
+  if(DATA.unavailable&&DATA.unavailable.length) L.push('未取到的数据块(C类，禁止引用)：'+
+    DATA.unavailable.map(x=>x.block).join('、'));
+  L.push('★以上数字是前端用真实数据算出的唯一合法来源。你必须原样引用，禁止自己另造任何数字。');
+  return L.join('\n');
+}
+
+/* ============================================================================
+   4. 图元库（改动 E：你原 buildOption 的取数分派逻辑保留，拆成可注册图元）
+   ----------------------------------------------------------------------------
+   每个 draw 函数签名：function(DATA, v) -> ECharts option
+   v = {type,title,source,xField,yField,agg,topN,diverging}  （模型只给这些）
+   ========================================================================== */
+const RED='#c0392b', GREEN='#1e8449', BLUE='#2c5f8a';
+const ttl=v=>({text:v.title||'',left:'center',textStyle:{fontSize:14}});
+/* ★标题写清"是什么的"：指数类标出指数名与代码，行业/资金流/涨跌家数标出层面。
+   在 renderViews 入口统一套到 v.title，故视图上方、理由卡、联动提示条三处同源。 */
+function marketTitle(v){
+  const t=v.title||DEFAULT_TITLES[v.view]||'视图', k=v.view||'';
+  const P=TITLE_PREFIX, nm=(DATA&&DATA.index&&DATA.index.name)||'创业板指';
+  if(k.startsWith('index_')){
+    const pfx=P.指数||nm;
+    if(t.includes(pfx)) return t;
+    return t.includes(nm)?t.replace(nm,pfx):pfx+'｜'+t;
+  }
+  if(/^(industry_|fund_flow_bar|anomaly_rank)/.test(k)){
+    const pfx=P.行业||'A股行业'; return t.includes(pfx)?t:pfx+'｜'+t;
+  }
+  if(k==='breadth_pie'){ const pfx=P.市场||'全市场'; return t.includes(pfx)||/市场/.test(t)?t:pfx+'｜'+t; }
+  // 2.8 新视图：标题同样写清"是什么的"，前缀从真实数据算，避免含糊
+  if(k==='factor_panel'){ const pfx='6 只标的'; return t.includes(pfx)?t:pfx+'｜'+t; }
+  if(k==='nav_drawdown'){ const pfx='等权 6 只组合'; return t.includes(pfx)?t:pfx+'｜'+t; }
+  if(k==='flow_timeseries'){ const pfx='个股主力净流入'; return t.includes(pfx)?t:pfx+'｜'+t; }
+  if(k==='intraday_line'){ const st=(DATA&&DATA.stock)||{};
+    const pfx=(st.name||'个股')+'('+(st.code||'')+')·5分钟'; return t.includes(pfx)?t:pfx+'｜'+t; }
+  return t;
+}
+const arrow=x=>(x>0?'▲':x<0?'▼':'')+Math.abs(x);   // R14 冗余编码
+function fmtDateAxis(rows){return rows.map(r=>r.date);}
+
+/* R11+K14：K线 + 成交量副图（双 grid，不是双 Y 轴伪相关，是金融标准布局） */
+function drawKLine(D,v){
+  const rs=(DATA.stock&&DATA.stock.rows)||[]; if(!rs.length) return R22(v,'DATA.stock.rows');
+  return {backgroundColor:'#fff',title:ttl(v),tooltip:{trigger:'axis',axisPointer:{type:'cross'}},
+    legend:{data:['K线','成交量'],top:22},
+    grid:[{left:55,right:20,top:52,height:'50%'},{left:55,right:20,top:'70%',height:'17%'}],
+    xAxis:[{type:'category',data:fmtDateAxis(rs)},{type:'category',gridIndex:1,data:fmtDateAxis(rs),axisLabel:{show:false}}],
+    yAxis:[{name:'价(元)',scale:true},                       // R18：价轴 scale，标题注明
+           {gridIndex:1,name:'量(手)',min:0}],                // R17：量柱轴必须从0
+    dataZoom:[{type:'inside',xAxisIndex:[0,1]},{type:'slider',xAxisIndex:[0,1],bottom:2}], // R25
+    series:[{name:'K线',type:'candlestick',data:rs.map(r=>[r.open,r.close,r.low,r.high]),
+              itemStyle:{color:RED,color0:GREEN,borderColor:RED,borderColor0:GREEN}},      // R14
+            {name:'成交量',type:'bar',xAxisIndex:1,yAxisIndex:1,
+              data:rs.map(r=>({value:r.volume,itemStyle:{color:r.pct>=0?RED:GREEN}}))}]};
+}
+/* R07+R08+R14+R15：行业市值矩形树图 */
+function drawTreemap(D,v){
+  const a=D.industries||[]; if(!a.length) return R22(v,'DATA.industries');
+  const mx=Math.max(...a.map(x=>Math.abs(x.chg)))||1;
+  return {title:ttl(v),tooltip:{formatter:p=>p.name+'<br>市值 '+p.value[0]+' 亿<br>涨跌 <b>'+arrow(p.data.chg)+'%</b>'},
+    // ★R14/R15：treemap 的 value 数组第 0 维算面积、第 1 维供 visualMap 映射；
+    // 不写 dimension 时 ECharts 默认按 value[0]（市值）上色 → 市值全都 > max → 全图通红、跌幅不显绿。
+    visualMap:{dimension:1,min:-mx,max:mx,calculable:true,orient:'vertical',left:8,top:'middle',
+      inRange:{color:[GREEN,'#f2f2f2',RED]},text:['涨','跌']}, // 跌=绿 · 涨=红 · 中点灰
+    series:[{type:'treemap',roam:false,nodeClick:false,
+      data:a.map(x=>({name:x.name,value:[x.cap,x.chg],chg:x.chg})),
+      label:{formatter:p=>p.name+'\n'+arrow(p.data.chg)+'%',fontSize:11}}]};
+}
+/* R06+R17：横向条形（共同零基线）—— 行业涨跌幅 / 资金流 共用 */
+function drawHBar(D,v){
+  const key=v.yField||'chg'; let a=[];
+  if((v.source||'').includes('industries')) a=(D.industries||[]).map(x=>({name:x.name,value:x[key]}));
+  else if((v.source||'').includes('flow'))  a=(D.flow||[]).map(x=>({name:x.name,value:x.v}));
+  if(!a.length) return R22(v, (v.source||'?')+' 的 '+key);
+  a.sort((x,y)=>y.value-x.value); const t=(v.topN&&v.topN<a.length)?a.slice(0,v.topN):a;
+  // 按数据源判单位：行业涨跌幅=%，行业市值/资金流=亿元（归一后 yField 可能为空，不能用它判）
+  const isPct=(v.source||'').includes('industries') && key==='chg';
+  return {title:ttl(v),tooltip:{trigger:'axis',axisPointer:{type:'shadow'},valueFormatter:x=>isPct?arrow(x)+'%':x},
+    grid:{left:78,right:56,top:38,bottom:26},
+    xAxis:{type:'value',min:Math.min(0,...t.map(x=>x.value)),   // R17 共同零基线（负值条形显式含0）
+           name:isPct?'涨跌幅(%)':(key==='cap'?'市值(亿)':'亿元'),axisLabel:{formatter:'{value}'}},
+    yAxis:{type:'category',data:t.map(x=>x.name).reverse()},
+    series:[{type:'bar',barWidth:'62%',
+      data:t.map(x=>({value:x.value,itemStyle:{color:x.value>=0?RED:GREEN}})).reverse(),
+      label:{show:true,position:'right',fontSize:11,
+             formatter:p=>isPct?arrow(p.value)+'%':(p.value>0?'+':'')+p.value+(key==='cap'?'亿':'')}}]};
+}
+/* R07≤3类：涨跌家数饼 */
+function drawPie3(D,v){
+  const b=D.breadth; if(!b) return R22(v,'DATA.breadth');
+  return {title:ttl(v),tooltip:{trigger:'item',formatter:'{b}: {c}家 ({d}%)'},
+    series:[{type:'pie',radius:['38%','66%'],center:['50%','54%'],
+      data:[{name:'上涨',value:b.up,itemStyle:{color:RED}},{name:'下跌',value:b.down,itemStyle:{color:GREEN}},{name:'平盘',value:b.flat,itemStyle:{color:'#bbbbbb'}}],
+      label:{formatter:'{b}\n{c}家'}}]};
+}
+/* R12+R21：双双指数化(基期100)共轴，不用双Y轴 */
+function drawIndexCompare(D,v){
+  const ix=D.index, st=D.stock; if(!ix) return R22(v,'DATA.index');
+  // ★市场层面任务的 index_line 只画指数自身走势，绝不掺入个股（用户明确反对"创业板指里加宁德时代"）
+  const pure=v.view==='index_line';
+  if(!pure&&!st) return R22(v,'DATA.stock');
+  const base=st?st.rows[0].close:100;
+  const series=[{name:ix.name,type:'line',smooth:true,showSymbol:false,data:ix.rows.map(r=>r.close),lineStyle:{width:2}}];
+  if(!pure) series.push({name:st.name+'（指数化）',type:'line',smooth:true,showSymbol:false,
+    data:st.rows.map(r=>+(r.close/base*100).toFixed(2)),lineStyle:{width:2,type:'dashed'}});
+  return {title:ttl(v),tooltip:{trigger:'axis'},legend:{data:pure?[ix.name]:[ix.name,st.name+'（指数化）'],top:22},
+    grid:{left:52,right:22,top:50,bottom:44},
+    xAxis:{type:'category',data:ix.rows.map(r=>r.date)},
+    yAxis:{type:'value',name:'指数（基期=100，非股价）',scale:true},   // R19/R21 明示基期
+    dataZoom:[{type:'inside'},{type:'slider',bottom:2}],
+    series};
+}
+/* R12：散点（两数值字段） */
+function drawScatter(D,v){
+  let pts=[],xName='',yName='';
+  if((v.source||'').includes('industries')){ // 市值 × 涨跌幅
+    xName='市值(亿)';yName='涨跌幅(%)'; pts=(D.industries||[]).map(x=>[x.cap,x.chg,x.name]);
+  }else if((v.source||'').includes('stock')){ // 成交量 × 涨跌幅
+    xName='成交量(手)';yName='涨跌幅(%)'; pts=((D.stock&&D.stock.rows)||[]).map(r=>[r.volume,r.pct,r.date]);
+  }else return R22(v,'散点需要 industries 或 stock 槽');
+  const ys=pts.map(p=>p[1]); const mx=Math.max(...ys.map(Math.abs));
+  return {title:ttl(v),tooltip:{formatter:p=>p.data[2]+'<br>'+xName+' '+p.data[0]+'<br>'+yName+' <b>'+arrow(p.data[1])+'%</b>'},
+    grid:{left:58,right:24,top:44,bottom:40},
+    xAxis:{type:'value',name:xName,scale:true},
+    yAxis:{type:'value',name:yName,min:-mx*1.1,max:mx*1.1},   // 含0，正负对称 → R17/R24
+    series:[{type:'scatter',symbolSize:13,
+      data:pts.map(p=>({value:p,itemStyle:{color:p[1]>=0?RED:GREEN,opacity:.8}}))},
+      {type:'line',markLine:{silent:true,symbol:'none',lineStyle:{type:'dashed',color:'#888'},
+        data:[{yAxis:0,name:'涨跌分界'}]},data:[]}]};
+}
+/* R05异常+R23：异常榜——用 industries 排序，横向条形 + 中位数参考线 */
+function drawAnomaly(D,v){
+  const a=(D.industries||[]).slice().sort((x,y)=>y.chg-x.chg);
+  if(!a.length) return R22(v,'DATA.industries');
+  const med=a.map(x=>x.chg)[a.length>>1];
+  const o=drawHBar(D,{...v,source:'DATA.industries',yField:'chg',topN:v.topN||a.length});
+  o.title={text:v.title||('行业涨跌幅排序（中位数 '+arrow(med)+'%）'),left:'center',textStyle:{fontSize:14}};
+  o.series[0].markLine={silent:true,symbol:'none',lineStyle:{type:'dashed',color:'#555'},
+    label:{formatter:'中位 '+arrow(med)+'%'},data:[{xAxis:med}]};   // R22 给上下文
+  return o;
+}
+/* R05分布+R17：日收益直方图 */
+function drawHist(D,v){
+  const rs=(DATA.stock&&DATA.stock.rows)||[]; if(!rs.length) return R22(v,'DATA.stock.rows');
+  const bins=[[-99,-3],[-3,-2],[-2,-1],[-1,0],[0,1],[1,2],[2,3],[3,99]];
+  const cnt=bins.map(b=>rs.filter(r=>r.pct>=b[0]&&r.pct<b[1]).length);
+  return {title:ttl(v),tooltip:{trigger:'axis',axisPointer:{type:'shadow'},formatter:p=>p[0].name+'<br>'+p[0].value+' 天'},
+    grid:{left:46,right:20,top:44,bottom:40},
+    xAxis:{type:'category',data:bins.map(b=>b[0]===-99?'<-3%':b[0]===99?'>3%':b[0]+'~'+b[1]+'%'),name:'单日涨跌幅'},
+    yAxis:{type:'value',name:'天数',min:0},   // R17 计数轴从0
+    series:[{type:'bar',barCategoryGap:'12%',
+      data:cnt.map((c,i)=>({value:c,itemStyle:{color:bins[i][1]<=0?GREEN:bins[i][0]>=0?RED:'#bbbbbb'}})),
+      label:{show:true,position:'top'}}]};
+}
+/* R19：回撤曲线（负值，对数不适用时用%，并注明） */
+function drawDrawdown(D,v){
+  const rs=(DATA.stock&&DATA.stock.rows)||[]; if(!rs.length) return R22(v,'DATA.stock.rows');
+  let pk=-1e9; const dd=rs.map(r=>{pk=Math.max(pk,r.close);return +((r.close/pk-1)*100).toFixed(2);});
+  return {title:ttl(v),tooltip:{trigger:'axis',valueFormatter:x=>x+'%'},
+    grid:{left:52,right:22,top:44,bottom:44},
+    xAxis:{type:'category',data:rs.map(r=>r.date)},
+    yAxis:{type:'value',name:'距区间高点(%)  注：从0向下，非对数'},
+    dataZoom:[{type:'inside'},{type:'slider',bottom:2}],
+    series:[{type:'line',smooth:true,showSymbol:false,areaStyle:{opacity:.22},
+      data:dd,itemStyle:{color:RED},markLine:{silent:true,symbol:'none',data:[{yAxis:0}]}}]};
+}
+/* R22 占位框：缺数据就明说，绝不补假数、绝不画空图冒充 */
+function R22(v,slot){
+  return {title:{text:(v.title||'未绘制')+' ｜ R22 缺数据',left:'center',textStyle:{fontSize:13,color:'#c0392b'}},
+    tooltip:{},xAxis:{type:'value',min:0,max:1,show:false},yAxis:{type:'value',min:0,max:1,show:false},
+    graphic:[{type:'text',left:'center',top:'middle',style:{text:'缺「'+slot+'」数据，本图未绘制（R22 不编造）',fill:'#c0392b',fontSize:14,fontWeight:'bold'}}],
+    series:[]};
+}
+
+/* ============================================================================
+   4b. 角色专属视图（数据齐备后由 R22 占位改为真实绘制，字段全部来自 data.json）
+   —— 券商 index_amount / 量化 corr_heatmap / 股民 ann_overlay / 记者 event_timeline
+   ========================================================================== */
+/* R05+R17：指数成交额走势（index.rows[].amount，亿元；只画真实有值的交易日） */
+function drawAmount(D,v){
+  const rows=((D.index&&D.index.rows)||[]).filter(r=>r.amount!=null);
+  if(rows.length<2) return R22(v,'DATA.index.rows[].amount');
+  return {title:ttl(v),tooltip:{trigger:'axis',valueFormatter:x=>x+' 亿元'},
+    grid:{left:62,right:22,top:44,bottom:48},
+    xAxis:{type:'category',data:rows.map(r=>r.date),name:'日期'},
+    yAxis:{type:'value',name:'成交额(亿元)',min:0},                 // R17 零基线
+    dataZoom:[{type:'inside'},{type:'slider',bottom:2}],           // R25 概览→细节
+    series:[{type:'bar',data:rows.map(r=>r.amount),itemStyle:{color:BLUE}}]};
+}
+/* R12+R15+R24：多标的日收益 Pearson 相关矩阵（真实共同交易日，不补数） */
+function drawCorr(D,v){
+  const m=(D.stocks&&D.stocks.multi)||{};
+  const codes=Object.keys(m).filter(c=>Array.isArray(m[c])&&m[c].length>2);
+  if(codes.length<2) return R22(v,'DATA.stocks.multi（≥2 只）');
+  const rets={};
+  codes.forEach(c=>{const rows=m[c],r={};
+    rows.forEach((x,i)=>{if(i>0&&rows[i-1].close>0)r[x.date]=x.close/rows[i-1].close-1;});rets[c]=r;});
+  const common=codes.map(c=>Object.keys(rets[c])).reduce((a,b)=>a.filter(x=>b.includes(x)));
+  if(common.length<3) return R22(v,'多标的共同交易日不足');
+  const pearson=(a,b)=>{const xs=common.map(d=>rets[a][d]),ys=common.map(d=>rets[b][d]);
+    const mx=xs.reduce((s,x)=>s+x,0)/xs.length,my=ys.reduce((s,y)=>s+y,0)/ys.length;
+    let num=0,da=0,db=0;for(let i=0;i<xs.length;i++){num+=(xs[i]-mx)*(ys[i]-my);da+=(xs[i]-mx)**2;db+=(ys[i]-my)**2;}
+    return (da&&db)?num/Math.sqrt(da*db):0;};
+  const cells=[];
+  for(let i=0;i<codes.length;i++)for(let j=0;j<codes.length;j++)cells.push([i,j,+pearson(codes[i],codes[j]).toFixed(3)]);
+  return {title:ttl(v),
+    tooltip:{formatter:p=>codes[p.data[0]]+' × '+codes[p.data[1]]+'<br>日收益相关系数 '+p.data[2]+'<br><b>相关≠因果（R24）</b>'},
+    grid:{left:78,right:18,top:44,bottom:72},
+    xAxis:{type:'category',data:codes,axisLabel:{rotate:36,fontSize:10}},
+    yAxis:{type:'category',data:codes,axisLabel:{fontSize:10}},
+    visualMap:{min:-1,max:1,calculable:true,orient:'vertical',left:4,top:'middle',
+      inRange:{color:[GREEN,'#f2f2f2',RED]},text:['正相关','负相关']},   // R15 发散色
+    dataZoom:[{type:'inside',xAxisIndex:0}],                            // R25 概览→细节
+    series:[{type:'heatmap',data:cells,label:{show:true,fontSize:9,formatter:p=>p.data[2]},
+      emphasis:{itemStyle:{shadowBlur:8,shadowColor:'rgba(0,0,0,.3)'}}}]};
+}
+/* R11+R33：K 线上按日期标注公告（注释叙事；不解读内容、不判利好利空 R23） */
+function drawAnnOverlay(D,v){
+  const rs=(D.stock&&D.stock.rows)||[],anns=D.announcements||[];
+  if(!rs.length||!anns.length) return R22(v,'DATA.stock.rows / DATA.announcements');
+  const dates=rs.map(r=>r.date),closeBy={};rs.forEach(r=>closeBy[r.date]=r.close);
+  const picks=anns.filter(a=>dates.includes(String(a.date||'').slice(0,10))).slice(0,12);
+  if(!picks.length) return R22(v,'公告日期与 K 线区间无重叠');
+  const o=drawKLine(D,v);                                  // 复用双 grid 金融标准布局
+  o.series[0].markPoint={symbol:'pin',symbolSize:24,itemStyle:{color:BLUE},
+    label:{fontSize:9,formatter:p=>p.data.idx},
+    data:picks.map((a,i)=>({coord:[String(a.date).slice(0,10),closeBy[String(a.date).slice(0,10)]],
+      name:String(a.title||'公告'),idx:i+1}))};
+  o.graphic=[{type:'text',left:12,bottom:66,
+    style:{text:'公告注释（R33）：\n'+picks.map((a,i)=>(i+1)+'. '+String(a.date).slice(0,10)+' '+String(a.title||'').slice(0,16)).join('\n'),
+      fill:'#555',fontSize:10,lineHeight:15}}];
+  return o;
+}
+/* R30+R33：事件时间线（按真实日期排列，不做情感/因果判定 R23/R24） */
+function drawTimeline(D,v){
+  const ev=(D.events||[]).slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
+  if(!ev.length) return R22(v,'DATA.events');
+  const pick=ev.slice(-20);
+  return {title:ttl(v),tooltip:{formatter:p=>p.value[2]+'<br>'+p.value[3]},
+    grid:{left:70,right:150,top:44,bottom:46},
+    xAxis:{type:'time',name:'日期'},
+    yAxis:{type:'value',min:0,max:1,show:false},
+    dataZoom:[{type:'inside'},{type:'slider',bottom:2}],
+    series:[{type:'scatter',symbolSize:14,
+      data:pick.map((e,i)=>({value:[String(e.date).slice(0,10),i%2?0.35:0.65,
+        String(e.date).slice(0,10),String(e.title||'')],
+        itemStyle:{color:i===pick.length-1?RED:BLUE,symbolSize:i===pick.length-1?20:14}})),  // R09 预注意突出最新
+      label:{show:true,position:'right',fontSize:9,width:132,overflow:'truncate',
+        formatter:p=>String(p.value[3]).slice(0,14)}}]};
+}
+
+/* ============================================================================
+   2.8 新增：A/B 类数据视图（factors / backtest / flow_timeseries / intraday）
+   全部只从 data.json 真实值取值，槽缺失即 R22，绝不补数；margin 单位口径存疑不接。
+   ========================================================================== */
+/* A 类·多股票多因子面板：x=交易日，y=标的，颜色=所选因子（发散色 R15 + 缩放 R25）。
+   factor 可切换 ret1/mom5/mom20/vol20/excess，省略为 ret1；窗口不足的格子本就无数据，不画不补。 */
+function drawFactorPanel(D,v){
+  const F=D.factors; if(!F||!F.rows||!F.rows.length) return R22(v,'DATA.factors.rows');
+  const field=['ret1','mom5','mom20','vol20','excess'].includes(v.factor)?v.factor:'ret1';
+  const label={ret1:'日收益',mom5:'5日动量',mom20:'20日动量',vol20:'20日波动率(未年化)',excess:'相对指数超额'}[field];
+  const dates=[...new Set(F.rows.map(r=>r.date))].sort();
+  const codes=[...new Set(F.rows.map(r=>r.code))].sort();
+  const by={}; F.rows.forEach(r=>{by[r.code+'|'+r.date]=r[field];});
+  const cells=[];
+  codes.forEach((c,y)=>dates.forEach((d,x)=>{const q=by[c+'|'+d];if(q!=null)cells.push([x,y,+q.toFixed(4)]);}));
+  if(cells.length<2) return R22(v,'DATA.factors.rows（'+field+'）');
+  const mx=Math.max(...cells.map(c=>Math.abs(c[2])))||1;
+  const sym=field==='vol20';                  // 波动率单向色；其余因子有正负，用发散色
+  return {title:ttl(v),tooltip:{formatter:p=>codes[p.data[1]]+' × '+dates[p.data[0]]+'<br>'+label+' '+
+    (sym?p.data[2]:arrow(p.data[2])+'%')},
+    grid:{left:78,right:22,top:46,bottom:70},
+    xAxis:{type:'category',data:dates,axisLabel:{rotate:36,fontSize:9}},
+    yAxis:{type:'category',data:codes,axisLabel:{fontSize:10}},
+    visualMap:{min:sym?0:-mx,max:mx,calculable:true,orient:'vertical',left:4,top:'middle',
+      inRange:{color:sym?['#f2f2f2',BLUE]:[GREEN,'#f2f2f2',RED]},text:sym?['高','低']:['正','负']},
+    dataZoom:[{type:'inside'},{type:'slider',bottom:2}],
+    series:[{type:'heatmap',data:cells,progressive:0,
+      emphasis:{itemStyle:{shadowBlur:8,shadowColor:'rgba(0,0,0,.3)'}}}]};
+}
+/* A 类·等权组合净值与回撤：上下两 grid 小多图（R21 合规——各 grid 一条数值轴，非双Y轴伪相关） */
+function drawNavDrawdown(D,v){
+  const B=D.backtest; if(!B||!B.rows||!B.rows.length) return R22(v,'DATA.backtest.rows');
+  const rs=B.rows, dates=rs.map(r=>r.date);
+  return {title:ttl(v),tooltip:{trigger:'axis',axisPointer:{type:'cross'}},
+    legend:{data:['组合净值','回撤'],top:22},
+    grid:[{left:58,right:22,top:50,height:'42%'},{left:58,right:22,top:'72%',height:'18%'}],
+    xAxis:[{type:'category',data:dates,axisLabel:{show:false}},
+           {type:'category',gridIndex:1,data:dates,axisLabel:{rotate:36,fontSize:9}}],
+    yAxis:[{name:'净值(基期=100)',scale:true},{gridIndex:1,name:'回撤(%)',max:0}],
+    dataZoom:[{type:'inside',xAxisIndex:[0,1]},{type:'slider',xAxisIndex:[0,1],bottom:2}],
+    series:[{name:'组合净值',type:'line',smooth:true,showSymbol:false,data:rs.map(r=>r.nav),
+              lineStyle:{width:2},itemStyle:{color:BLUE}},
+            {name:'回撤',type:'line',xAxisIndex:1,yAxisIndex:1,showSymbol:false,
+              data:rs.map(r=>+(r.drawdown*100).toFixed(2)),areaStyle:{opacity:.22},
+              itemStyle:{color:GREEN},markLine:{silent:true,symbol:'none',data:[{yAxis:0}]}}]};
+}
+/* A 类·个股主力净流入时间序列：柱状(含负值,共同零基线) + 近5日均折线共用同一数值轴(亿元) */
+function drawFlowTS(D,v){
+  const F=D.flow_timeseries; if(!F||!F.rows||!F.rows.length) return R22(v,'DATA.flow_timeseries.rows');
+  const rs=F.rows, dates=rs.map(r=>r.date);
+  return {title:ttl(v),tooltip:{trigger:'axis',axisPointer:{type:'cross'},
+    valueFormatter:x=>x==null?'—':x+' 亿元'},
+    legend:{data:['主力净流入','近5日均'],top:22},
+    grid:{left:62,right:22,top:50,bottom:56},
+    xAxis:{type:'category',data:dates,name:'日期',axisLabel:{rotate:36,fontSize:9}},
+    yAxis:{type:'value',name:'净流入(亿元)',min:Math.min(0,...rs.map(r=>r.mainNet))},  // R17 含0
+    dataZoom:[{type:'inside'},{type:'slider',bottom:2}],
+    series:[{name:'主力净流入',type:'bar',data:rs.map(r=>({value:r.mainNet,
+              itemStyle:{color:r.mainNet>=0?RED:GREEN}}))},
+            {name:'近5日均',type:'line',showSymbol:false,smooth:true,
+             data:rs.map(r=>r.ma5),lineStyle:{width:1.6,color:BLUE},itemStyle:{color:BLUE}}]};
+}
+/* B 类·5 分钟收盘价折线（BaoStock 不复权口径；2064 根用 dataZoom 概览→细节 R25） */
+function drawIntraday(D,v){
+  const I=D.intraday; if(!I||!I.rows||!I.rows.length) return R22(v,'DATA.intraday.rows');
+  const rs=I.rows;
+  const axis=rs.map(r=>r.date+' '+String(r.time).slice(8,10)+':'+String(r.time).slice(10,12));
+  return {title:ttl(v),tooltip:{trigger:'axis',valueFormatter:x=>x==null?'—':x+' 元'},
+    grid:{left:62,right:22,top:46,bottom:56},
+    xAxis:{type:'category',data:axis,name:'5分钟时点（不复权）',axisLabel:{fontSize:9}},
+    yAxis:{type:'value',name:'收盘价(元)',scale:true},
+    dataZoom:[{type:'inside'},{type:'slider',bottom:2}],
+    series:[{name:'5分钟收盘',type:'line',showSymbol:false,smooth:false,
+      data:rs.map(r=>r.close),lineStyle:{width:1.3},itemStyle:{color:BLUE},
+      areaStyle:{opacity:.08}}]};
+}
+
+/* 视图注册表：注册粒度 = 视图，不是图表类型（同一 industries 槽，不同视图不同画法） */
+const VIEW_REGISTRY = {
+  candlestick_volume:{needs:['stock.rows'],      src:'DATA.stock',      draw:drawKLine,       rule:'R11+R14+R18', hides:'隐藏绝对涨跌基数，价轴非0起点已标'},
+  industry_treemap:  {needs:['industries'],      src:'DATA.industries', draw:drawTreemap,     rule:'R07+R08+R14+R15', hides:'面积被系统低估（史蒂文斯），不可据此精确比大小'},
+  industry_bar:      {needs:['industries'],      src:'DATA.industries', draw:drawHBar,        rule:'R06+R17',     hides:'隐藏了个股明细与市值绝对规模'},
+  fund_flow_bar:     {needs:['flow'],            src:'DATA.flow',       draw:drawHBar,        rule:'R06+R17+R23', hides:'资金流口径未拆分，不能推断买卖主体'},
+  breadth_pie:       {needs:['breadth'],         src:'DATA.breadth',    draw:drawPie3,        rule:'R07(≤3类)',   hides:'平盘家数占比小，饼中不显眼'},
+  index_line:        {needs:['index'],           src:'DATA.index',      draw:drawIndexCompare,rule:'R12+R21+R19', hides:'仅创业板指自身走势，不掺个股；归一化后绝对点位不可读'},
+  index_compare:     {needs:['index','stock.rows'],src:'DATA.index',     draw:drawIndexCompare,rule:'R12+R21',     hides:'基期归一化后绝对价位不可读'},
+  scatter_vol_chg:   {needs:['industries|stock'],src:'DATA.industries', draw:drawScatter,     rule:'R12+R24',     hides:'相关≠因果；散点密度不等于强度'},
+  anomaly_rank:      {needs:['industries'],      src:'DATA.industries', draw:drawAnomaly,     rule:'R05+R06+R23', hides:'只有行业层，未下钻个股'},
+  return_hist:       {needs:['stock.rows'],      src:'DATA.stock',      draw:drawHist,        rule:'R05+R17',     hides:'分组区间等宽但样本仅约30天'},
+  drawdown_line:     {needs:['stock.rows'],      src:'DATA.stock',      draw:drawDrawdown,    rule:'R19+R22',     hides:'未计分红复权，回撤可能偏大'},
+  // —— 角色专属视图：data.json 齐备后由 slotOK 检查，全部真实绘制（缺槽才回 R22）——
+  index_amount:      {needs:['index.rows.amount'],src:'DATA.index', draw:drawAmount,    rule:'R05+R17+R25', hides:'仅与个股重叠的交易日有成交额；不含分市场/分板块成交明细'},
+  corr_heatmap:      {needs:['stocks.multi'],     src:'DATA.stocks',draw:drawCorr,      rule:'R12+R15+R24', hides:'相关≠因果；仅共同交易日日收益 Pearson 相关，未做显著性检验'},
+  ann_overlay:       {needs:['announcements','stock.rows'],src:'DATA.stock',draw:drawAnnOverlay,rule:'R11+R33', hides:'公告只按日期标注，不解读内容、不判利好利空（R23）'},
+  event_timeline:    {needs:['events'],           src:'DATA.events',draw:drawTimeline,  rule:'R30+R33',     hides:'仅按日期排列事件，未做情感/因果判定（R23/R24）'},
+  // —— 2.8：A/B 类合并数据接通（factors / backtest / flow_timeseries / intraday）——
+  factor_panel:      {needs:['factors.rows'],     src:'DATA.factors',       draw:drawFactorPanel,rule:'R12+R15+R25',hides:'仅展示所选因子面板，窗口不足的格子留空；相关≠因果（R24），未做显著性检验'},
+  nav_drawdown:      {needs:['backtest.rows'],    src:'DATA.backtest',      draw:drawNavDrawdown,rule:'R19+R21',    hides:'等权买入持有回算，不含交易成本/滑点，不是策略回测'},
+  flow_timeseries:   {needs:['flow_timeseries.rows'],src:'DATA.flow_timeseries',draw:drawFlowTS,rule:'R06+R17+R19',hides:'个股主力净流入口径，不是全市场也不是逐板块；不能推断买卖主体（R23）'},
+  intraday_line:     {needs:['intraday.rows'],    src:'DATA.intraday',      draw:drawIntraday,  rule:'R19+R25',    hides:'5分钟线为不复权口径，与日线前复权不可直接比；本图不含成交量明细'}
+};
+/* 联动分组：同组才 echarts.connect + brushLink，避免"乱联动"。
+   date   = 共享日期轴（同为交易日时间序列），可跨图框选同一时间窗口；
+   industry = 共享行业维度（行业名在 y 轴），可跨图框选同一组行业；
+   cross  = 横截面/分布/矩阵/占比，维度不同，不参与刷选联动（仅保留本图交互）。  */
+const LINK_GROUP={
+  candlestick_volume:'date', ann_overlay:'date', index_line:'date', index_compare:'date',
+  index_amount:'date', drawdown_line:'date', event_timeline:'date',
+  industry_bar:'industry', fund_flow_bar:'industry', anomaly_rank:'industry',
+  industry_treemap:'cross', breadth_pie:'cross', scatter_vol_chg:'cross',
+  return_hist:'cross', corr_heatmap:'cross',
+  factor_panel:'cross', nav_drawdown:'cross', flow_timeseries:'cross', intraday_line:'cross'
+};
+/* ============================================================================
+   ★用户强制指定的联动逻辑（版本 2.3）：
+     "每次挑选一个日期相关的数据，按照日期将其分组、分为概览视图和详情视图，实现联动"
+   · 每组挑 1 个【日期相关、且属于市场层面】的数据槽（只用 index.rows 的指数逐日字段）；
+   · 按日期分组（周桶 / 月桶），每组取最后一个交易日作【代表日】→ 概览图只画代表日，
+     其余日期置 null；详情图逐日全量；
+   · 两张图的 xAxis.data 都是【同一份完整日期数组，索引严格一致】，
+     所以 brushLink 按索引同步的框选窗口在两图间含义完全相同（真正的日期联动）；
+   · 【标题组】：因为可能同时存在 >1 组联动视图，每组有独立 group id（A/B/…），
+     理由卡与提示条都标「标题组 组 X」+ 本组两张的标题。
+   ========================================================================== */
+let DATE_LINK_GROUPS=[
+  {id:'A', slot:'index', field:'close',  bucket:'week',  name:'创业板指收盘点位'},
+  {id:'B', slot:'index', field:'amount', bucket:'week',  name:'创业板指成交额'}
+];
+const LINK_PAIRABLE=['industry_bar','fund_flow_bar','anomaly_rank'];
+/* ★用户点名的【市场层面】5 类视图（作业"整体市场视角"）：
+   行业矩形树图(面积=市值,色=涨跌) / 指数与成交额走势 / 涨跌家数分布 / 资金流向 / 板块轮动。
+   集合级自查 scopeIssues 会强制覆盖，杜绝"掺个股视图"跑题。 */
+let MARKET_VIEWS=['industry_treemap','index_amount','breadth_pie','fund_flow_bar','index_line'];
+let MARKET_TRIGGERS=['市场层面','整体市场','全市场','行业矩形树图','涨跌家数','板块轮动','指数与成交额','资金流向','市场格局'];
+let marketForced=false;   // ★只在用户明说市场层面时为 true，否则按角色默认视图走（四角色才有差异）
+const MARKET_LABEL={'industry_treemap':'行业矩形树图(面积=市值,色=涨跌幅)','index_amount':'指数成交额走势',
+  'breadth_pie':'涨跌家数分布','fund_flow_bar':'资金流向/板块轮动','index_line':'指数走势'};
+let STOCK_ONLY=['candlestick_volume','index_compare','return_hist','drawdown_line','ann_overlay'];
+const PAIR_TOPN=10;
+function groupOf(v){
+  if(v._dateSpec) return 'dategroup_'+v._dateSpec.group;
+  if(v.linkPair) return 'pair_'+v.linkPair;
+  // ★用户强制：联动只能按"日期分组概览/详情对"实现，普通视图之间不 connect（避免乱联动）
+  return 'cross';
+}
+function pairNote(g){
+  if(g.startsWith('dategroup_')) return '点概览代表点（或框选）→ 详情放大并高亮该桶全部交易日；共用同一日期轴（R26）';
+  if(g.startsWith('pair_')) return '概览取部分数据、详情用全量数据，同源同维度；框选任一张，另一张同步高亮（R26）';
+  return '';
+}
+function groupSpec(g){
+  if(!g.startsWith('dategroup_')) return null;
+  return DATE_LINK_GROUPS.find(x=>x.id===g.slice(10))||null;
+}
+/* 理由卡里用短标签「组 A ｜ …」，提示条里用带"标题组"前缀的全称 */
+function groupTitle(g){
+  const sp=groupSpec(g);
+  if(sp) return '组 '+sp.id+' ｜ '+sp.name+'（按'+(sp.bucket==='week'?'周':'月')+'分组 · 概览↔详情）';
+  return groupLabel(g);
+}
+function groupLabel(g){
+  if(g==='date') return '交易日轴联动组';
+  if(g==='industry') return '行业维度联动组';
+  const sp=groupSpec(g);
+  if(sp) return '标题组 组 '+sp.id+' ｜ '+sp.name+'（按'+(sp.bucket==='week'?'周':'月')+'分组 · 概览↔详情）';
+  if(g.startsWith('pair_')) return '概览 ↔ 详情 联动对（'+g.slice(5)+'）';
+  return LINK_NOTE.cross;
+}
+const LINK_NOTE={
+  date:'与同组图共享交易日轴，框选时间窗口会同步（R26）',
+  industry:'与同组图共享行业维度，框选行业会同步（R26）',
+  cross:'横截面/分布图，维度与他人不同，不参与刷选联动（避免乱联动）'
+};
+/* 图内注释（ECharts title.subtext，不用 graphic，避免与 R22 占位框判据冲突） */
+const CHART_NOTE={
+  candlestick_volume:'价轴 scale 非0起点已注明；量柱轴从0｜红涨绿跌',
+  industry_treemap:'面积=市值（R08 面积被低估）｜颜色=涨跌幅，发散色',
+  industry_bar:'共同零基线｜长度=涨跌幅，红涨绿跌+▲▼',
+  fund_flow_bar:'共同零基线｜长度=行业板块净流入(亿元)',
+  breadth_pie:'仅 3 类占比｜角度编码可接受（R07）',
+  index_line:'创业板指归一化基期=100｜单指数走势，不掺个股',
+  index_compare:'基期归一化=100｜绝对价位不可读',
+  scatter_vol_chg:'相关≠因果（R24）｜仅看分布不推断因果',
+  anomaly_rank:'共同零基线｜含中位数参考线',
+  return_hist:'分组等宽｜纵轴从0',
+  drawdown_line:'距区间高点回撤｜未计分红复权',
+  index_amount:'创业板指(399006)成交额(亿元)｜纵轴从0，共同零基线',
+  corr_heatmap:'6 只标的日收益 Pearson 相关｜相关≠因果，未做显著性检验',
+  ann_overlay:'公告仅按日期标注，不解读内容、不判利好利空',
+  event_timeline:'仅按日期排列事件，未做情感/因果判定',
+  factor_panel:'6 只×59 日因子面板｜颜色=因子值，正负发散色；窗口不足留空不补数',
+  nav_drawdown:'上=等权组合净值(基期100)｜下=回撤(%)，上下小多图非双Y轴；不含交易成本',
+  flow_timeseries:'个股主力净流入(亿元)柱状+近5日均｜共同零基线，红正绿负',
+  intraday_line:'BaoStock 5 分钟收盘价(元)｜不复权口径，与日线前复权不同'
+};
+
+/* ★角色化提问词库：仍是【四类各一句、挑至多 3 句、一句一个问号、不合并成复合句】，
+   但措辞贴合各角色的说话方式与专业背景（用户指出原四句只是举例，问得太人机）。
+   索引含义固定：0=要做的决策 1=数据范围 2=使用场景 3=专业程度。
+   未挑中的那一类（这里是 3 专业程度）在确认句里按角色默认值陈述。 */
+const ASK_BY_ROLE={
+  broker:[
+    '今天盯盘，您最想先定下哪件事（板块异动、风险提示还是客户问询）？',
+    '行业板块这块想看哪些、看多长、按日线还是盘中粒度？',
+    '这套图是挂在营业部大屏，还是投顾晨会投屏？',
+    '资金流和市值口径的术语，需要我标到什么深度？'],
+  quant:[
+    '这轮主要想验证哪个假设（收益分布、回撤还是量价相关）？',
+    '回测区间、标的池和时间粒度按什么口径取？',
+    '结果要进研报附录，还是直接接到回测面板？',
+    '统计口径与显著性标注要展开到哪一层？'],
+  retail:[
+    '您最想弄明白的是该拿住，还是先减一点？',
+    '想看这只票近一个月还是半年、按天看可以吗？',
+    '是手机上随手刷一眼，还是存图慢慢看？',
+    'K线、换手率这些词要不要我顺手解释？'],
+  reporter:[
+    '这篇稿子最想给读者说清哪件事？',
+    '取材限定在哪几只票、哪段时间的日线？',
+    '图是配在公众号推文，还是纸媒版面？',
+    '读者是普通大众还是机构客户，术语压到多浅？']
+};
+let ASK_BANK=(ASK_BY_ROLE[ROLE_KEY]||ASK_BY_ROLE.reporter).slice();
+let ASK_FOLLOWUP=[];   // ★轮2「Agent 应主动追问」由角色 md 驱动、前端硬显示
+const ASK_PICK=[0,1,2];   // 四类里挑 3 句；每句只问一个信息点
+let TITLE_PREFIX={指数:'创业板指(399006)',行业:'A股行业',市场:'全市场'};
+/* 角色默认值：第 4 类不提问，在「懂了，您想要的是……」确认句里自然陈述 */
+const ROLE_DEFAULT_PRO={
+  broker:'按投顾专业口径标注，不解释基础术语',
+  quant:'保留统计口径与显著性标注，术语不降级',
+  retail:'少用术语，K线和换手率顺手解释一下',
+  reporter:'面向普通大众，术语压到最浅'
+};
+
+/* 首屏结论式标题（R33）——不含情绪词、不含未经数据核实的数字 */
+const DEFAULT_TITLES = {
+  industry_treemap:'行业市值分布与涨跌方向（面积=市值，色=涨跌）',
+  industry_bar:'行业涨跌幅排序（共同零基线）',
+  fund_flow_bar:'资金流净额排序', breadth_pie:'市场涨跌家数分布',
+  index_line:'创业板指走势（归一化=100）', index_compare:'个股与指数走势对比（基期=100）',
+  candlestick_volume:'个股日线与成交量（量价副图）', scatter_vol_chg:'两数值字段的相关关系',
+  anomaly_rank:'行业涨跌幅异常排序与中位数参考线', return_hist:'单日涨跌幅分布',
+  drawdown_line:'距区间高点的回撤曲线', index_amount:'指数成交额走势（亿元，零基线）',
+  corr_heatmap:'多标的日收益相关矩阵（相关≠因果）', ann_overlay:'个股日线与公告日期标注（注释叙事）',
+  event_timeline:'新闻事件时间线（按日期排列）',
+  factor_panel:'多股票多因子面板（日收益·动量·波动率·超额）',
+  nav_drawdown:'等权组合净值与回撤（上下小多图）',
+  flow_timeseries:'个股主力净流入时间序列（130 日 + 近5日均）',
+  intraday_line:'5 分钟收盘价走势（2064 根，不复权）'
+};
+function slotOK(slot){
+  if(!DATA) return false;
+  if(slot==='stock.rows')  return !!(DATA.stock&&DATA.stock.rows&&DATA.stock.rows.length);
+  if(slot==='industries')  return !!(DATA.industries&&DATA.industries.length);
+  if(slot==='flow')        return !!(DATA.flow&&DATA.flow.length);
+  if(slot==='breadth')     return !!DATA.breadth;
+  if(slot==='index')       return !!(DATA.index&&DATA.index.rows&&DATA.index.rows.length);
+  if(slot==='industries|stock') return slotOK('industries')||slotOK('stock.rows');
+  if(slot==='index.rows.amount') return !!((DATA.index&&DATA.index.rows||[]).some(r=>r.amount!=null));
+  if(slot==='stocks.multi') return !!(DATA.stocks&&DATA.stocks.multi&&Object.keys(DATA.stocks.multi).length>=2);
+  if(slot==='announcements') return !!(DATA.announcements&&DATA.announcements.length);
+  if(slot==='events') return !!(DATA.events&&DATA.events.length);
+  // 2.8：A/B 类合并进来的新数据槽
+  if(slot==='factors.rows') return !!((DATA.factors&&DATA.factors.rows||[]).length);
+  if(slot==='backtest.rows') return !!((DATA.backtest&&DATA.backtest.rows||[]).length);
+  if(slot==='flow_timeseries.rows') return !!((DATA.flow_timeseries&&DATA.flow_timeseries.rows||[]).length);
+  if(slot==='intraday.rows') return !!((DATA.intraday&&DATA.intraday.rows||[]).length);
+  return false;
+}
+
+/* 字段白名单归一化：作业一旧字段名 → 引擎契约，避免模型用旧名触发假 R22 */
+const SRC_OK=['DATA.stock','DATA.industries','DATA.index','DATA.breadth','DATA.flow','DATA.stocks','DATA.events',
+  'DATA.factors','DATA.backtest','DATA.flow_timeseries','DATA.intraday'];
+const SRC_ALIAS={'DATA.fundFlow':'DATA.flow','DATA.industry':'DATA.industries','DATA.breadthData':'DATA.breadth',
+  'DATA.stocks.multi':'DATA.stocks','DATA.announcements':'DATA.stock','DATA.news':'DATA.events',
+  'DATA.index.rows':'DATA.index','DATA.stock.rows':'DATA.stock'};
+const YFIELD_OK=['chg','cap','v'];
+const YFIELD_ALIAS={'netInflow':'v','mainNet':'v','superLargeNet':'v','netinflow':'v','value':'v','涨跌幅':'chg','市值':'cap'};
+function normalizeSpec(v){
+  let s=v.source||'';
+  if(SRC_ALIAS[s]) s=SRC_ALIAS[s];
+  if(!SRC_OK.includes(s)) s='';                     // 未知/旧字段名 → 回退注册表默认
+  let y=v.yField;
+  if(y&&YFIELD_ALIAS[y]) y=YFIELD_ALIAS[y];
+  if(y&&!YFIELD_OK.includes(y)) y=undefined;
+  return {...v,source:s,yField:y};
+}
+/* 兼容你原代码的入口：buildOption(v) 仍可用，现在按注册表分派 */
+function buildOption(spec){
+  let v=normalizeSpec(spec);
+  if(v._dateSpec) return drawDateSeries(DATA,v);   // ★日期分组联动对：概览/详情共日期轴
+  if(v.type==='candlestick') v={...v, view:'candlestick_volume'};
+  const key=v.view || ({treemap:'industry_treemap',bar:'industry_bar',pie:'breadth_pie',scatter:'scatter_vol_chg',line:'index_compare'}[v.type]) || 'industry_bar';
+  const reg=VIEW_REGISTRY[key]; if(!reg) return R22(v,'未知视图 '+key);
+  // 首屏视图传 source:'auto'，这里按注册表注入默认值；归一后仍为空也回退注册表默认
+  if(!v.source||v.source==='auto') v={...v,source:reg.src||''};
+  if(!v.yField) v={...v,yField:undefined};
+  if(!reg.needs.every(slotOK)) return R22(v, reg.needs.join(' 或 '));  // 多槽视图须全部满足
+  // 散点按 source 决定画哪一组
+  if(key==='scatter_vol_chg' && (v.source||'').includes('industries')) v={...v,_force:'ind'};
+  return reg.draw(DATA, v);
+}
+
+/* ============================================================================
+   5. 自查闸门 R17–R24：只返回【真问题】；通过项不进 problems。
+      命中问题 → 回到第③步重新生成【无限循环直到全部通过】，最终只输出通过自查的图。
+   ========================================================================== */
+function isR22(opt){ return !!(opt&&opt.graphic&&Array.isArray(opt.graphic)&&opt.graphic.length
+  &&(!opt.series||!opt.series.length)); }   // R22 返回 series:[]（truthy），必须按长度判
+function selfCheck(v,opt){
+  const p=[]; const s=opt?JSON.stringify(opt):'';
+  // R22 占位框 = 未绘制，本身就是必须重做的硬问题
+  if(isR22(opt)) p.push('R22 ⚠ 本图未绘制（字段/数据槽未对齐）→ 必须重新生成，不输出占位框');
+  // R17 共同零基线：柱图数值轴必须【包含 0】。含负值的条形显式 min<0 是为了把 0 包进来，
+  // 属于正确做法（drawHBar）；只有 min>0 把 0 截断在外才夸大差异，才算真问题。
+  if(/"type":"bar"/.test(s)){
+    const mins=[...s.matchAll(/"(?:xAxis|yAxis)":\{[^}]*"min":(-?\d+(?:\.\d+)?)/g)].map(m=>+m[1]);
+    if(mins.some(v=>v>0)) p.push('R17 ⚠ 柱状数值轴起点为正、未含 0 → 改共同零基线');
+  }
+  const ya=(opt&&opt.yAxis)?(Array.isArray(opt.yAxis)?opt.yAxis.length:1):0;
+  // candlestick_volume / ann_overlay 共用「价格主图 + 成交量副图」双 grid 金融标准布局，非双Y轴伪相关
+  // nav_drawdown 为上下两 grid 小多图（各 grid 一条数值轴），正是 R21 推荐的替代方案，非双Y轴伪相关
+  if(ya>1 && !(v.view==='candlestick_volume'||v.view==='ann_overlay'||v.view==='nav_drawdown'||v.type==='candlestick'))
+    p.push('R21 ⚠ 检测到多数值轴 → 应改上下小多图或指数化');
+  // ★R14/R15 硬闸门：树图颜色必须按【涨跌幅维度】映射，否则市值全 > max → 全红、跌幅不显绿
+  if(v.view==='industry_treemap' && opt && opt.visualMap){
+    const vm=opt.visualMap, se=opt.series&&opt.series[0];
+    if(vm.dimension!==1 || !se || !se.data || !se.data.every(d=>Array.isArray(d.value)&&d.value.length>=2))
+      p.push('R14/R15 ⚠ 树图颜色维度未指向涨跌幅 → 跌幅不会显示绿色，必须改为 value:[市值,涨跌幅] + dimension:1');
+    else if(!(vm.inRange&&vm.inRange.color&&vm.inRange.color[0]===GREEN&&vm.inRange.color[2]===RED))
+      p.push('R14 ⚠ 树图发散色方向错误（应跌绿涨红）');
+  }
+  if(/暴涨|崩盘|暴跌|疯涨|血崩|狂飙/.test(v.title||'')) p.push('R23 ⚠ 标题含情绪词 → 改事实陈述');
+  if(JSON.stringify(v).includes('相关')){
+    const reg=VIEW_REGISTRY[v.view]; const declared=/相关≠因果|不等于因果/.test(
+      JSON.stringify(v.reasonCard||{})+' '+((reg&&reg.hides)||''));
+    if(!declared) p.push('R24 ⚠ 相关视图未声明"相关≠因果" → 补进理由卡 hides');
+  }
+  return p;
+}
+
+/* ============================================================================
+   6. SYSTEM 提示词：规则段由 RULES 实时替换（不再写死 33 条摘要）
+   ========================================================================== */
+function makeSystem(){
+  return `你是"股票可视化设计 Agent"，当前服务对象=【${ROLE}】。
+严格遵守下面这份规则库（每条 5 字段：编号｜名称｜条件｜做法｜理由｜出处｜自查）。
+这份规则是页面运行时从 ../references/ 的 7 个 .md 原文逐条解析出来的，共 ${RULES.length} 条：
+———— 规则库开始（R01–R33，来源：${RULES_FROM}） ————
+${ruleText()}
+———— 规则库结束 ————
+
+【工作流硬约束：两轮提问 → 人话确认需求 → 点头才出图（第①②步；R01–R05，尤其 R04）】
+· 角色已由当前页面（${ROLE_OBJ.label}）自行判定，禁止询问"你是谁"。
+· 生成任何视图前必须弄清 5 项信息：①角色（已由页面判定，禁止问）②要做的决策
+  ③数据范围（标的、时间跨度、粒度）④使用场景（盯盘大屏/手机/研报）⑤专业程度。
+· 【两轮提问均由前端按角色 md 固定给出，模型不要写 ask 文本】
+  轮1：按角色定制的 4 句里挑 3 句（决策 / 数据范围 / 使用场景 / 专业程度各一句，措辞贴角色）；
+  轮2：主动触发图中「Agent 应主动追问」的角色专属 3 句（由 roles/角色.md 驱动）。
+  每轮 ≤3 句、一句一问、不得改写成复合句或把两句并成一句；两轮之后禁止任何第三轮追问。
+  模型在两轮结束前【不要输出 ask】，两轮结束后只给一句人话 confirm。
+· 没被选中的那一类、两轮里用户没细说的部分，都不要另开一轮：
+  按常识与【事实摘要】里的数据范围取合理默认值，连同两轮回答一起写进人话确认句让用户点头。
+· 用户回答后：内部按 R01–R05 完成 What–Why–How 抽象，但【对外只说人话】——
+  把"懂了，您想要的是……，对吗？"这样的自然语言确认句写进 "confirm" 字段，
+  把 5 项信息（含时间跨度/粒度/专业程度的默认取值）自然陈述进去，不另发提问；
+  不要输出表格、不要写规则编号、不要堆术语、不要标题腔。此轮 views=[]、decision=""、userIntent=""。
+· 【等待确认阶段：每轮必须输出 decision 与 userIntent】
+  decision：""（前两轮）｜confirmed｜revise；userIntent：""（前两轮）｜affirm｜modify。
+  · 用户回复【没有提出新需求】（"嗯""对""就这样""行""按这个来"、或只是催出图）→
+    decision="confirmed"、userIntent="affirm"，输出 views 至少 3 个，每张带 reasonCard（R 编号+出处、本图弱化/隐藏）。
+  · 用户【提出新需求 / 反驳 / 纠正 / 补充】（如"不是给普通股民，是给资深股民看""第3张换成散点"
+    "不要K线了""其实是想看一年""改成手机竖屏""先别画，时间范围拉长"）→
+    decision="revise"、userIntent="modify"，并把【吸收改动后、更新过的】"懂了，您想要的是……，对吗？"
+    写进 confirm；views 必须是 []，不得出图。front-end 会据此重新要用户点头，反复几轮都一样。
+  · 判定看语义，不靠关键词口令；用户不必说"确认/可以/开始"等固定词；
+    但凡用户这句引入了任何与上一句确认句不同的信息，一律按 modify 处理。
+· 出图之后用户继续反驳/修改，同样走 revise + 新 confirm + 不出图（第⑦步回到第③步的回环）。
+· 同轮视图必须可刷选联动（R26）；交互至少覆盖 Yi 七类中的 3 类（R27）；理由卡引用 R 编号与出处。
+· 阶段⑥自查：前端对照 R17–R24 硬检查，命中则【无限循环】回到第③步重新生成并再次自查，
+  直到全部视图通过才出图；永远不会输出未通过的图或空白占位图。
+
+【最重要：不编造数据】你只输出"用哪个视图、字段怎么映射、为什么这么画、标题写什么"。
+绝对不要输出任何具体数字（价格、涨跌幅、家数、金额）——真正画图时前端用 ../data.json 算。
+事实数字已经由前端算好，放在用户消息里的【事实摘要】中，你只能原样引用这些数字。
+
+【最高优先级：用户命令优先于角色默认与模型自选】
+用户指定的【分析层面 / 数据范围 / 点名的视图类别】是硬约束；例如说"市场层面"或点名
+"行业矩形树图、指数与成交额走势、涨跌家数分布、资金流向、板块轮动"时，只在该范围内选视图，
+严禁掺入个股K线、个股回撤、个股收益分布、个股公告标注等专属视图。
+前端集合级自查 scopeIssues 会检查 5 类市场视图覆盖并剔除范围外视图，未通过即回第③步重生成。
+指数类视图标题必须写明是哪个指数（创业板指 399006），行业/资金流类写明"A股行业"，涨跌家数写明"全市场"。
+
+【可用视图 view —— 只能从这个名单里选，必须存在于 VIEW_REGISTRY；数据槽已全部就绪】
+candlestick_volume｜industry_treemap｜industry_bar｜fund_flow_bar｜breadth_pie｜index_line｜index_compare
+scatter_vol_chg｜anomaly_rank｜return_hist｜drawdown_line
+index_amount（指数成交额）｜corr_heatmap（6 只标的日收益相关矩阵）｜ann_overlay（K线+公告日期标注）｜event_timeline（新闻事件时间线）
+factor_panel（6 只×59 日多因子面板）｜nav_drawdown（等权组合净值+回撤，上下小多图）｜flow_timeseries（个股主力净流入 130 日+近5日均）｜intraday_line（5 分钟收盘价 2064 根，不复权）
+选视图时优先本角色建议视图；任一视图数据槽缺失时前端会显示 R22 占位框而不是空图。
+本角色默认建议视图：${ROLE_OBJ.views.join(' / ')}。用户另有要求时以用户为准。
+
+【字段契约：source 与 yField 只能用下面这些值，禁止作业一旧字段名】
+· source 允许：DATA.stock｜DATA.industries｜DATA.index｜DATA.breadth｜DATA.flow｜DATA.stocks｜DATA.events
+  ｜DATA.factors｜DATA.backtest｜DATA.flow_timeseries｜DATA.intraday｜auto
+  （auto 或省略 = 用该视图注册表的默认数据集，最稳妥）
+· yField 允许：chg（行业涨跌幅）｜cap（行业市值）｜v（资金流净额）；其余字段一律不填。
+· factor_panel 可另给 factor：ret1｜mom5｜mom20｜vol20｜excess（省略=ret1）；这是视图参数，不是作业一原始字段名。
+· 严禁使用 DATA.fundFlow / netInflow / mainNet / superLargeNet / pe_ttm 等作业一原始字段名，
+  它们不是引擎契约；模型写错会触发 R22 未绘制并进入自查回环重新生成。
+
+【输出格式】只输出一个 \`\`\`vis 代码块，不要别的：
+\`\`\`vis
+{"say":"自然语言回答：结论先行，引用【事实摘要】里数字，不自己造数",
+ "ask":["信息不足时提问，最多3个；4项齐全后给[]"],
+ "decision":"等待确认阶段填 confirmed|revise；其余阶段填空串",
+ "userIntent":"等待确认阶段填 affirm|modify；其余阶段填空串",
+ "confirm":"人话确认句：懂了，您想要的是……，对吗？（首次收到回答、或 revise 后给更新版；其余时候为空串）",
+ "views":[
+   {"view":"industry_bar","title":"结论式事实标题（禁情绪词，R23）",
+    "source":"DATA.industries","yField":"chg","topN":10,
+    "reasonCard":{"chartType":"横向条形","encoding":["长度←涨跌幅(共同零基线,R06/R17)","颜色←红涨绿跌+▲▼(R14)"],
+                  "why":"R06/R17/R14 + Cleveland&McGill 1984",
+                  "hides":"隐藏了个股明细与绝对市值规模","ruleIds":["R06","R14","R17"]}}
+ ]
+}
+\`\`\``;
+}
+
+/* ============================================================================
+   7. 聊天逻辑（你原逻辑保留：DeepSeek 直连 / vis 块解析 / 理由卡渲染）
+   ========================================================================== */
+let history=[]; const chatEl=document.getElementById('chat'); const chartInstances=[];
+/* 工作流状态：初始空白页；确认前不出图（R04 前端硬闸门） */
+let started=false, askedOnce=false, awaitingConfirm=false, confirmed=false, lastUserText='';
+let askPhase=0;   // 0=未问｜1=轮1通用3问已给｜2=轮2图中追问已给（之后才进确认）
+
+function saveSetup(){
+  const ep=document.getElementById('ep1').value.trim()||'https://api.deepseek.com/v1/chat/completions';
+  const md=document.getElementById('md1').value.trim()||'deepseek-chat';
+  const key=document.getElementById('key1').value.trim();
+  if(!key){alert('请填写 DeepSeek API Key');return;}
+  localStorage.setItem('vis_ep',ep);localStorage.setItem('vis_md',md);localStorage.setItem('vis_key',key);
+  document.getElementById('setup').style.display='none'; boot();
+}
+function boot(){
+  history=[{role:"system",content:makeSystem()}];
+  document.getElementById('setup').style.display='none';   // 不遮挡初始空白页
+}
+window.onload=async()=>{
+  ['ep1','md1','key1'].forEach(i=>{const v=localStorage.getItem('vis_'+i);if(v)document.getElementById(i).value=v;});
+  // ★串行启动：数据与规则任一失败 → 不进入对话、不画任何图
+  const okData=await loadData(); if(!okData) return;
+  const okRules=await loadRules(); if(!okRules) return;
+  const okCfg=await loadRoleConfig(); if(!okCfg) return;   // ★每次打开都套用 roles/version.md + 角色 md
+  // ★初始为空白居中欢迎页：不渲染视图、不产生任何对话气泡（需求4）
+  document.body.className='landing';
+  document.getElementById('setup').style.display='none';
+  cacheEcharts();                    // ★2.14：预取库源码，导出时内联（不阻塞对话）
+  if(localStorage.getItem('vis_key')) boot();
+};
+
+/* ===== 2.14：ECharts 库源码缓存（导出内联用；运行页仍用 CDN 加载） ===== */
+let ECHARTS_SRC=null;
+async function cacheEcharts(){
+  try{const r=await fetch('https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js');
+    if(r.ok){const t=await r.text(); if(t&&t.length>10000)ECHARTS_SRC=t;}
+  }catch(e){/* 失败时 exportChat 内再试一次，再失败才走 CDN 引用 */}
+}
+/* ===== 2.10 聊天记录导出：一个对话一个文件，对话内容全部包括 =====
+   每条气泡/提示条/理由卡产生时结构化留存；导出纯前端 Blob，不联网、不读 Key、
+   不导出图片本身。理由卡文本里已含视图标题、标题组、联动组、交互功能与自查。 */
+let chatLog=[];
+/* ===== 2.11 视图图像：导出时把每张真实渲染图内嵌进同一个聊天记录 .md ===== */
+let viewImages=[];
+let viewSnapshots=[];
+function snapshotView(c,title){
+  try{
+    let u=c&&c.getDataURL?c.getDataURL({type:'png',pixelRatio:1,backgroundColor:'#fff'}):null;
+    if(!u)return null;
+    if(!/^data:image\//.test(u))u='data:image/png;base64,'+u.replace(/^data:image\/png;base64,/,'');
+    const item={title:title||'视图',url:u};viewImages.push(item);return item;
+  }catch(e){return null;}
+}
+function htmlToText(h){return String(h==null?'':h)
+  .replace(/<br\s*\/?>/gi,'\n').replace(/<\/(div|p|li|tr|h\d)>/gi,'\n')
+  .replace(/<[^>]+>/g,'').replace(/&nbsp;/g,' ').replace(/&quot;/g,'"')
+  .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&')
+  .replace(/\n{3,}/g,'\n\n').trim();}
+function logChat(role,text,kind,extra){const s=htmlToText(text);if(!s)return;
+  chatLog.push(Object.assign({t:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}),
+    role:role,kind:kind||'',text:s},extra||{}));}
+/* ===== 2.15 聊天记录导出：原对话「查看态」快照（ECharts 内联 + 闭包烘焙） =====
+   和原对话一模一样：同一套 CSS + 同一份对话区 DOM + 同一批 ECharts option 重放，
+   视图保留 tooltip / 缩放 / 框选 / 点蓝点联动等全部查看功能；
+   只去掉对话功能（输入框、发送、提问状态机、DeepSeek 调用、Key）。 */
+async function exportChat(){
+  const cr=document.getElementById('curRole');
+  const role=(cr&&(cr.textContent||cr.innerHTML))||ROLE_KEY||'未知角色';
+  const now=new Date(),pad=n=>String(n).padStart(2,'0');
+  const stamp=now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate())+'_'+pad(now.getHours())+pad(now.getMinutes());
+  const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  // option 里有 tooltip/label 的 formatter 函数，序列化时保留源码，重放端还原成函数
+  const ser=(k,val)=>typeof val==='function'?{__fn__:val.toString()}:val;
+  // ★2.15：formatter 是绘图函数里的箭头函数，捕获了 arrow/isPct/key/xName/yName/codes/unit
+  // 等闭包变量。序列化只存源码会丢闭包 → 重放时 ECharts 调用 label.formatter 抛
+  // ReferenceError → 主体不画，只剩标题/图例/工具箱（聊天记录里「没有视图」）。
+  // 这里按每个视图的真实 spec 把变量值烘焙成 ctx，随 option 一起导出。
+  const ctxFor=s=>{
+    const v=s.v||{}, sp=v._dateSpec||{}, src=v.source||'', key=v.yField||'chg';
+    const m=(DATA&&DATA.stocks&&DATA.stocks.multi)||{};
+    return {RED:RED, GREEN:GREEN, BLUE:BLUE, key:key,
+      isPct:sp.field?sp.field==='pct':(src.includes('industries')&&key==='chg'),
+      unit:sp.field==='volume'?'手':sp.field==='pct'?'%':sp.field==='amount'?'亿元':'点',
+      xName:src.includes('industries')?'市值(亿)':src.includes('stock')?'成交量(手)':'',
+      yName:(src.includes('industries')||src.includes('stock'))?'涨跌幅(%)':'',
+      codes:Object.keys(m).filter(c=>Array.isArray(m[c])&&m[c].length>2)};
+  };
+  const payload=JSON.stringify(viewSnapshots.map(s=>({...s,ctx:ctxFor(s)})),ser)
+    .replace(/<\/script/gi,'<\\/script');
+  // ★2.14：把 ECharts 本体内联进导出文件，双击打开即完整可操作，不依赖 CDN/网络
+  if(!ECHARTS_SRC) await cacheEcharts();
+  const lib=ECHARTS_SRC;
+  const css=[...document.querySelectorAll('style')].map(s=>s.textContent||'').join('\n');
+  const grab=sel=>{const e=document.querySelector(sel);return e?e.outerHTML:'';};
+  // 角色跳转在查看态里只留文字与高亮，不保留可点的导航
+  const rolebar=grab('.rolebar').replace(/href="[^"]*"/g,'href="#"');
+  const chat=document.getElementById('chat');
+  const body=grab('#buildbar')+grab('header')+rolebar+grab('#rulebar')+(chat?chat.innerHTML:'');
+  const nImg=viewSnapshots.filter(s=>s.img).length;
+  const L=[];
+  L.push('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">');
+  L.push('<meta name="viewport" content="width=device-width,initial-scale=1">');
+  L.push('<title>聊天记录 · '+esc(role)+' · '+stamp+'</title>');
+  L.push('<style>'+css+'</style>');
+  L.push('<style>.viewonly{margin:10px auto;padding:9px 16px;max-width:92%;border:1px solid #b7d8c2;background:#eefaf1;');
+  L.push('border-radius:8px;color:#1e8449;font-size:12.5px;text-align:center}');
+  L.push('#chat{margin-bottom:40px} .chartbox img{max-width:100%}</style></head>');
+  L.push('<body data-role="'+esc(document.body.dataset.role||'')+'">');
+  L.push('<div class="viewonly">📄 查看态聊天记录（版本 '+esc(VERSION)+' ｜ 修改时间 '+esc(MODIFIED_AT)+'）｜ 对话全文 '+chatLog.length+
+    ' 条 ｜ 视图 '+viewSnapshots.length+' 张（含 '+nImg+' 张内嵌图像兜底）｜ 仅查看，不可继续对话。</div>');
+  L.push(body);
+  if(lib) L.push('<script>'+lib.replace(/<\/script/gi,'<\\/script')+'<\/script>');
+  else L.push('<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"><\/script>');  // 极端失败才降级
+  L.push('<script>');
+  L.push('var S='+payload+';');
+  // ★2.15：arrow 本身是函数，放进会被 ser 处理的 ctx 会变成 {__fn__} 对象，
+  // 故在重放脚本里直接用引擎真实定义做闭包基准。
+  L.push('var BASE={arrow:'+arrow.toString()+'};');
+  L.push(`var CUR=Object.assign({},BASE);
+function revive(o){
+  if(Array.isArray(o))return o.map(revive);
+  if(o&&typeof o==='object'){
+    if(o.__fn__){try{
+      var f=new Function('CTX','with(CTX){return ('+o.__fn__+')}')(CUR);  // 还原闭包
+      return function(){try{return f.apply(this,arguments);}catch(e){return '';}}; // 绝不中断渲染
+    }catch(e){return undefined;}}
+    var r={};for(var k in o)r[k]=revive(o[k]);return r;
+  }
+  return o;
+}
+function replayLink(items,inst){
+  var byGroup={};
+  items.forEach(function(s){var sp=s.v&&s.v._dateSpec;if(sp)(byGroup[sp.group]=byGroup[sp.group]||[]).push(s);});
+  Object.keys(byGroup).forEach(function(gid){
+    var arr=byGroup[gid],ov=arr.find(function(x){return x.v.linkRole==='overview';}),
+      dt=arr.find(function(x){return x.v.linkRole==='detail';});
+    if(!ov||!dt||!inst[ov.id]||!inst[dt.id])return;
+    var meta=inst[ov.id].opt._linkMeta;if(!meta)return;
+    var O=inst[ov.id].c,D=inst[dt.id].c,n=meta.n;
+    var clear=function(){D.setOption({dataZoom:[{start:0,end:100},{start:0,end:100}],
+      series:[{markArea:{data:[]}}]});D.dispatchAction({type:'downplay',seriesIndex:0});};
+    var show=function(reps){
+      var uniq=[...new Set(reps)].filter(function(r){return meta.repToBucket[r];});
+      if(uniq.length){O.dispatchAction({type:'downplay',seriesIndex:0});
+        O.dispatchAction({type:'highlight',seriesIndex:0,dataIndex:uniq});}
+      var idx=[...new Set(uniq.flatMap(function(r){return meta.repToBucket[r];}))].sort(function(a,b){return a-b;});
+      if(!idx.length){clear();return;}
+      var lo=idx[0],hi=idx[idx.length-1],st=Math.max(0,lo-1)/n*100,en=Math.min(n-1,hi+1)/n*100;
+      var segs=uniq.map(function(r){var m=meta.repToBucket[r];
+        return [{xAxis:meta.dates[m[0]]},{xAxis:meta.dates[m[m.length-1]]}];});
+      D.setOption({dataZoom:[{start:st,end:en},{start:st,end:en}],
+        series:[{markArea:{silent:true,itemStyle:{color:'rgba(44,95,138,.12)'},
+          label:{show:true,position:'insideTop',color:'#2c5f8a',fontSize:10,
+            formatter:meta.bucket==='week'?'本周明细':'本月明细'},data:segs}}]});
+      D.dispatchAction({type:'downplay',seriesIndex:0});
+      D.dispatchAction({type:'highlight',seriesIndex:0,dataIndex:idx});
+      if(D.getDom){var dom=D.getDom();if(dom&&dom.scrollIntoView)dom.scrollIntoView({behavior:'smooth',block:'center'});}
+    };
+    O.on('click',function(p){var i=p&&p.dataIndex;if(i!=null&&meta.repToBucket[i])show([i]);});
+    O.on('brushSelected',function(p){
+      var sel=((p&&p.batch&&p.batch[0]&&p.batch[0].selected)||[]);
+      var reps=[...new Set(sel.flatMap(function(s){return s.dataIndex||[];}))].filter(function(i){return meta.repToBucket[i];});
+      if(!reps.length){clear();return;}show(reps);
+    });
+  });
+}
+(function(){
+  if(!window.echarts){ // 离线/CDN 不可用：内嵌 PNG 兜底，仍能查看全部视图
+    S.forEach(function(s){var el=document.getElementById(s.id);
+      if(el&&s.img)el.innerHTML='<img src="'+s.img+'" alt="'+s.title+'">';});
+    return;
+  }
+  var inst={};
+  S.forEach(function(s){
+    var el=document.getElementById(s.id);if(!el)return;
+    CUR=Object.assign({},BASE,s.ctx||{});   // ★2.15：arrow + 该视图烘焙的闭包变量
+    el.removeAttribute('_echarts_instance_');el.innerHTML='';
+    var opt=revive(s.opt),c=echarts.init(el);c.setOption(opt);
+    inst[s.id]={c:c,opt:opt};
+  });
+  replayLink(S,inst);
+  window.addEventListener('resize',function(){Object.keys(inst).forEach(function(k){inst[k].c.resize();});});
+})();`);
+  L.push('<\/script></body></html>');
+  const text=L.join('\n');
+  const blob=new Blob([text],{type:'text/html;charset=utf-8'});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='聊天记录_'+role+'_'+stamp+'.html';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  return {name:a.download,text:text,count:chatLog.length,html:true,views:viewSnapshots.length};
+}
+function addBubble(html,cls,silent){const d=document.createElement('div');d.className='msg '+cls;const b=document.createElement('div');b.className='bubble';b.innerHTML=html;d.appendChild(b);chatEl.appendChild(d);chatEl.scrollTop=1e9;if(!silent)logChat(cls==='user'?'用户':'Agent',html,cls==='user'?'用户说话':'对话');return d;}
+function addAI(html){addBubble(html,'ai');}
+function preset(){document.getElementById('q').value=ROLE_OBJ.preset;}
+function escapeHtml(s){return(s==null?'':''+s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+
+/* ============ 交互注入（需求3）：刷选联动 + Yi 七类≥3 类真实启用 ============ */
+function interactionEnrich(opt,v){
+  if(!opt||!opt.series||!opt.series.length) return opt;        // R22 占位框不加假交互
+  const hasHeat=opt.series.some(s=>s.type==='heatmap');    // heatmap 不支持框选，不谎报联动
+  opt.toolbox=Object.assign({show:true,right:12,top:2,feature:{
+    brush:{type:['rect','polygon','keep','clear']},
+    dataZoom:{yAxisIndex:'none'},restore:{},dataView:{readOnly:true},saveAsImage:{}
+  }}, opt.toolbox||{});
+  if(hasHeat&&opt.toolbox.feature) delete opt.toolbox.feature.brush;
+  if((opt.xAxis||opt.yAxis)&&!hasHeat){                     // 有坐标系且图元支持才可框选
+    opt.brush=Object.assign({toolbox:['rect','polygon','clear'],brushLink:'all',
+      xAxisIndex:'all',yAxisIndex:'all',throttleType:'debounce',throttleDelay:300,
+      brushStyle:{borderWidth:1,color:'rgba(44,95,138,.12)',borderColor:'#2c5f8a'},
+      outOfBrush:{colorAlpha:.25}}, opt.brush||{});
+    // ★日期分组联动由 bindDateLink 自定义"一对多"实现，不靠 connect/索引一一对应
+    if(v&&v._dateSpec) opt.brush.brushLink='none';
+  }
+  opt.series.forEach(sr=>{ if(sr.type!=='candlestick'&&sr.selectedMode===undefined) sr.selectedMode='single';
+    sr.emphasis=Object.assign({focus:'series'},sr.emphasis||{}); });
+  return opt;
+}
+/* 按真实启用项列出交互意图（不再写死"跨图刷选联动"文案） */
+function interactionTags(opt){
+  const t=[]; const j=opt?JSON.stringify(opt):'';
+  if(opt&&opt.brush) t.push(opt._linkMeta
+    ? '选择/框选(Select) + 一对多分组联动(概览1点→详情整桶多日，R26)'
+    : '选择/框选(Select) + 连接/跨图刷选联动(Connect，R26)');
+  if(/dataZoom/.test(j)) t.push('探索/缩放(Explore) + 过滤(Filter，R25)');
+  if(opt&&opt.toolbox) t.push('重配置(Reconfigure：切换/还原/数据视图，R28)');
+  if(opt&&opt.tooltip) t.push('抽象/细节(Elaborate：tooltip 精确值，R29)');
+  return t;
+}
+
+/* 渲染一批视图 + 紧贴理由卡；★两道闸门：自查未过不输出、R22 占位不创建图位。
+   ★联动按 LINK_GROUP 语义分组，只在同组且组内≥2 张可框选图时 echarts.connect，不乱联动。 */
+/* ★一对多联动（用户强制）：概览图上一个代表点 = 详情图里该周/月桶的【全部】交易日。
+   ★可操作性优先：主交互改成【直接点击概览图上的蓝色代表点】，不必先去工具箱激活框选模式；
+     工具箱矩形框选作为辅助（一次选多个代表点），brushSelected 同样展开整桶。
+   详情侧不再用 dispatchAction(brush) —— 其 areas[].range 是【像素坐标】而非数据索引，
+   传 [lo,hi] 几乎不可见，正是"联动了个蛋"的根因。改为 setOption 显式设置
+   dataZoom 起止 + series.markArea 按真实日期值框出每个桶，再 highlight 点亮桶内全部点。 */
+const dateLinkHandlers=[];
+function bindDateLink(instances){
+  const byGroup={};
+  instances.forEach(x=>{const sp=x.v._dateSpec; if(sp)(byGroup[sp.group]=byGroup[sp.group]||[]).push(x);});
+  Object.keys(byGroup).forEach(gid=>{
+    const arr=byGroup[gid];
+    const ov=arr.find(x=>x.v.linkRole==='overview'), dt=arr.find(x=>x.v.linkRole==='detail');
+    if(!ov||!dt||!ov.opt._linkMeta) return;
+    const meta=ov.opt._linkMeta, n=meta.n;
+    const clearDetail=()=>{
+      dt.c.setOption({dataZoom:[{start:0,end:100},{start:0,end:100}],
+                      series:[{markArea:{data:[]}}]});
+      dt.c.dispatchAction({type:'downplay',seriesIndex:0});
+    };
+    const showBuckets=reps=>{
+      const uniq=[...new Set(reps)].filter(r=>meta.repToBucket[r]);
+      // 概览自己给"选中了哪个点"的视觉反馈
+      if(uniq.length){ ov.c.dispatchAction({type:'downplay',seriesIndex:0});
+        ov.c.dispatchAction({type:'highlight',seriesIndex:0,dataIndex:uniq}); }
+      const idx=[...new Set(uniq.flatMap(r=>meta.repToBucket[r]))].sort((a,b)=>a-b);
+      if(!idx.length){ clearDetail(); return; }
+      const lo=idx[0], hi=idx[idx.length-1];
+      // ① 详情放大到覆盖所有选中桶的范围（start/end 是百分比，用 setOption 而非 action，确定生效）
+      const st=Math.max(0,lo-1)/n*100, en=Math.min(n-1,hi+1)/n*100;
+      // ② 按真实日期值给【每个】选中桶画一段 markArea，明确"该桶全部交易日都在这里"
+      const segs=uniq.map(r=>{const m=meta.repToBucket[r];
+        return [{xAxis:meta.dates[m[0]]},{xAxis:meta.dates[m[m.length-1]]}];});
+      dt.c.setOption({dataZoom:[{start:st,end:en},{start:st,end:en}],
+        series:[{markArea:{silent:true,itemStyle:{color:'rgba(44,95,138,.12)'},
+          label:{show:true,position:'insideTop',color:'#2c5f8a',fontSize:10,
+            formatter:meta.bucket==='week'?'本周明细':'本月明细'},data:segs}}]});
+      // ③ 点亮桶内【全部】数据点（一对多）
+      dt.c.dispatchAction({type:'downplay',seriesIndex:0});
+      dt.c.dispatchAction({type:'highlight',seriesIndex:0,dataIndex:idx});
+      // ★联动结果要看得见：平滑滚到详情图（详情在下方，不滚用户以为没反应）
+      if(dt.c.getDom){ const dom=dt.c.getDom();
+        if(dom&&dom.scrollIntoView) dom.scrollIntoView({behavior:'smooth',block:'center'}); }
+      dateLinkHandlers.push({group:gid,rep:uniq,shown:idx,zoom:[st,en]});
+    };
+    // 主交互：点蓝点即可，零门槛
+    ov.c.on('click',p=>{
+      const i=p&&p.dataIndex;
+      if(i==null||!meta.repToBucket[i]) return;
+      showBuckets([i]);
+    });
+    // 辅助：工具箱「矩形框选」拖范围，可一次选多个代表点
+    ov.c.on('brushSelected',p=>{
+      const sel=((p&&p.batch&&p.batch[0]&&p.batch[0].selected)||[]);
+      const reps=[...new Set(sel.flatMap(s=>s.dataIndex||[]))].filter(i=>meta.repToBucket[i]);
+      if(!reps.length){ clearDetail(); return; }
+      showBuckets(reps);
+    });
+  });
+}
+function renderViews(list, isFirst, checked){
+  // 标题统一补全层面信息（幂等）：图上方 / 理由卡「视图标题」/ 提示条标题列表共用同一份
+  const tag=v=>({...v,title:marketTitle(v)});
+  const L=(list||[]).map(tag);
+  const C=checked?checked.map(c=>({...c,v:tag(c.v)})):null;
+  const entries=C||L.map(v=>{
+    try{ const opt=interactionEnrich(buildOption(v),v); return {v,opt,problems:selfCheck(v,opt)}; }
+    catch(e){ return {v,opt:R22(v,'渲染异常 '+e.message),problems:['R22 ⚠ 渲染失败 → 不输出']}; }
+  });
+  // 先筛出真正能输出的视图，再按联动组统计，避免把被拦下的图算进联动说明
+  const good=entries.filter(e=>(!e.problems||!e.problems.length) && !isR22(e.opt));
+  const groupCount={};
+  good.forEach(e=>{const g=groupOf(e.v);
+    if(g!=='cross'&&e.opt.brush)(groupCount[g]=(groupCount[g]||0)+1);});
+  // ★把"参与联动"的视图整体排到最下方、同组相邻，联动才看得见、操作得到（R26）
+  const inLink=e=>{const g=groupOf(e.v);return g!=='cross'&&e.opt.brush&&(groupCount[g]||0)>=2;};
+  const ordered=good.filter(e=>!inLink(e)).concat(good.filter(inLink));
+  let bannerShown=false;
+  const instByGroup={}, linkInstances=[];
+
+  ordered.forEach((ent,i)=>{
+    const {v,opt}=ent; const g=groupOf(v);
+    // 图内注释：title.subtext（不用 graphic，避免与 isR22 判据冲突）
+    if(!opt.title) opt.title={};
+    opt.title.text=v.title||opt.title.text||(DEFAULT_TITLES[v.view]||'视图');
+    opt.title.subtext=(CHART_NOTE[v.view]||'数据来源 ../data.json')+
+      (v._dateSpec?' ｜ 标题组 组 '+v._dateSpec.group+'，按'+(v._dateSpec.bucket==='week'?'周':'月')+'分组'+
+        (v.linkRole==='overview'?'，概览：代表日（点蓝点看该桶明细）':'，详情：逐日全量'):
+       v.linkRole==='overview'?' ｜ 概览：部分数据':v.linkRole==='detail'?' ｜ 详情：全量数据':'');
+    opt.title.left='center';
+    opt.title.textStyle=Object.assign({fontSize:14},opt.title.textStyle||{});
+    opt.title.subtextStyle=Object.assign({fontSize:11,color:'#777'},opt.title.subtextStyle||{});
+
+    // ★联动提示条：只在第一张联动图前插一次，说明同组几张、共同维度、怎么操作
+    if(inLink(ent)&&!bannerShown){
+      bannerShown=true;
+      const gs=Object.keys(groupCount).filter(k=>groupCount[k]>=2);
+      const bd=document.createElement('div'); bd.className='chartwrap';
+      bd.innerHTML='<div class="linkbar">🔗 <b>联动视图组（'+gs.length+' 组，已排在下方，便于对照操作）</b><br>'+
+        gs.map(k=>{
+          const titles=good.filter(e=>groupOf(e.v)===k).map(e=>escapeHtml(e.v.title||'')).join(' ／ ');
+          return '· '+escapeHtml(groupLabel(k))+'：'+groupCount[k]+' 张'+
+            (k.startsWith('dategroup_')?'（点概览 1 个代表点 → 详情该桶全部交易日，一对多联动）':
+             k.startsWith('pair_')?'（一张概览取部分数据、一张详情用全量数据，同源同维度）':
+             '共享'+(k==='date'?'交易日轴':'行业维度'))+
+            '，'+escapeHtml(pairNote(k)||LINK_NOTE[k]||'框选同步')+
+            (titles?'<br>&nbsp;&nbsp;标题：'+titles:'');
+        }).join('<br>')+
+        '<br><span style="font-size:11.5px">操作：<b>直接点概览图上的蓝色代表点</b>（不用先点工具箱）；'+
+        '或点工具箱「矩形框选」再拖范围选多个。详情图会放大到对应周/月桶、用淡蓝区段框出整桶，并高亮<b>桶内全部交易日（1 点 → 多条明细，不是一一对应）</b>；'+
+        '点工具箱「还原」回全量（R26 / Yi 选择·连接）。</span></div>';
+      chatEl.appendChild(bd); logChat('Agent',bd.innerHTML,'联动提示条');
+    }
+    const wid='c'+Date.now()+'_'+i;
+    const wrap=document.createElement('div');wrap.className='chartwrap';
+    wrap.innerHTML='<div class="chartbox" id="'+wid+'"></div>'; chatEl.appendChild(wrap); chatEl.scrollTop=1e9;
+    const c=echarts.init(document.getElementById(wid)); c.setOption(opt); chartInstances.push(c);
+    const shot=snapshotView(c,opt.title.text);
+    viewSnapshots.push({id:wid,title:opt.title.text,opt:opt,v:v,img:shot?shot.url:null});
+    if(g!=='cross'&&opt.brush){ c.group='link_'+g; (instByGroup[g]=instByGroup[g]||[]).push(c); }
+    if(v._dateSpec) linkInstances.push({c,v,opt,g});
+
+    const rc=v.reasonCard||{}; const reg=VIEW_REGISTRY[v.view]; const auto=reg?reg.rule:'—';
+    const partner=v.linkRole?(v.linkRole==='overview'?'下方《详情图》':'上方《概览图》'):'同组其余图';
+    const linkText=(g!=='cross'&&opt.brush)
+      ? (groupCount[g]>=2
+          ? '🔗 ▲ 参与联动 ｜ '+groupLabel(g)+
+            (v._dateSpec?'（'+ (v.linkRole==='overview'?'点 1 个蓝点 → 详情整桶多日':'详情整桶多日 ← 概览 1 点') +'，一对多联动；联动对象：'+partner+'）':
+             v.linkRole?'（本图是'+ (v.linkRole==='overview'?'概览图·部分数据':'详情图·全量数据') +'，联动对象：'+partner+'）':'')+
+            '，同组 '+groupCount[g]+' 张，'+(pairNote(g)||LINK_NOTE[g]||'框选同步')
+          : '本组仅此 1 张，暂无跨图联动对象')
+      : LINK_NOTE.cross;
+    const rd=document.createElement('div'); rd.className='chartwrap';
+    let rh='<div class="reason">';   // 能渲染出来 = 已通过自查，恒定绿色
+    rh+='<b>🗂 设计理由卡 '+(isFirst?'（首屏默认视图）':'（视图'+(i+1)+'）')+'</b> ｜ <span class="tag">'+(rc.chartType||v.view||v.type)+'</span><br>';
+    // ★标题重复写入：视图上方(title.text) + 设计理由卡内各一次
+    rh+='<b>视图标题：</b>'+(inLink(ent)?'🔗 ':'')+escapeHtml(opt.title.text)+'<br>';
+    rh+='<b>标题组：</b>'+(groupCount[g]>=2
+        ? escapeHtml(groupTitle(g))+' ｜ 本组 '+groupCount[g]+' 张：'+
+          escapeHtml(good.filter(e=>groupOf(e.v)===g).map(e=>e.v.title||'').join(' ／ '))
+        : '—（本图不参与联动）')+'<br>';
+    rh+='<b>图内注释：</b>'+escapeHtml(opt.title.subtext)+'<br>';
+    rh+='<b>编码映射：</b>'+escapeHtml((rc.encoding||['前端默认映射']).join(' ；'))+'<br>';
+    const tags=interactionTags(opt);
+    rh+='<b>交互意图（Yi 七类，≥3 类，R27）：</b>'+escapeHtml(tags.join('；')||'tooltip 精确值')+'<br>';
+    rh+='<b>交互：</b>'+escapeHtml(rc.interaction||(tags.join('；')||'tooltip 精确值'))+'<br>';
+    rh+='<b>联动组：</b>'+escapeHtml(g)+' ｜ '+escapeHtml(linkText)+'<br>';
+    const ids=rc.ruleIds&&rc.ruleIds.length?rc.ruleIds:rIds(auto);
+    rh+='<b>理由（R编号+出处）：</b>'+escapeHtml(ruleRefs(ids))+(rc.why?' ｜ '+escapeHtml(rc.why):'')+'<br>';
+    rh+='<b>本图弱化/隐藏：</b>'+escapeHtml(rc.hides|| (reg?reg.hides:'—'))+'<br>';
+    rh+='<b>数据来源：</b>'+escapeHtml((DATA&&DATA.source)||'—')+'<br>';
+    rh+='<span style="color:#1e8449">⑥ 自查闸门：已通过 R17/R18/R21/R22/R23/R24 前端硬检查（未通过者已回第③步重生成，不输出）｜'+VERSION_TEXT+'</span>';
+    rh+='</div>'; rd.innerHTML=rh; chatEl.appendChild(rd); logChat('Agent',rh,'设计理由卡',{title:opt.title.text,img:shot?shot.url:null});
+  });
+  // 日期分组联动对：由 bindDateLink 做"一对多"，不走 connect（connect 是索引一一对应）
+  bindDateLink(linkInstances);
+  Object.keys(instByGroup).forEach(g=>{
+    if(g.startsWith('dategroup_')) return;
+    if(instByGroup[g].length>1) echarts.connect('link_'+g);
+  });
+  chatEl.scrollTop=1e9;
+  return good.length;
+}
+
+async function send(){
+  const inp=document.getElementById('q'); const t=inp.value.trim(); if(!t)return; inp.value='';
+  // 首次点发送才要 Key，避免 setup 弹窗遮挡空白欢迎页
+  if(!localStorage.getItem('vis_key')){ document.getElementById('setup').style.display='flex'; return; }
+  // ★需求4：第一次对话 → 标题上移贴顶、对话框下移到底、中间是对话内容
+  if(!started){ started=true; document.body.className='chatting'; }
+  addBubble(escapeHtml(t),'user'); lastUserText=t;
+  // ★用户明说"市场层面"或点名 5 类 → 打开市场层面硬闸门；否则按角色默认视图走
+  if(MARKET_TRIGGERS.some(w=>t.includes(w))) marketForced=true;
+  /* ★对话流程（2.7 两轮制）：
+     用户说话 → 轮1 Agent询问(3句,四类挑三) → 用户回答
+     → 轮2 Agent主动触发图中「Agent 应主动追问」(角色专属3句) → 用户回答
+     → Agent 人话确认需求 → 用户点头 → 生成视图
+     两轮都由前端硬显示，不交给模型自由发挥，保证每轮≤3句、一句一问。 */
+  if(!confirmed && askPhase<2){
+    if(askPhase===0){
+      askPhase=1; askedOnce=true;
+      const qs=ASK_PICK.map(i=>ASK_BANK[i]).filter(Boolean).slice(0,3);
+      let h='<b>先跟您确认一下，'+qs.length+' 个问题就够了：</b><br>';
+      qs.forEach((q,i)=>h+=(i+1)+'. '+escapeHtml(q)+'<br>');
+      addAI(h); return;
+    }
+    // askPhase===1 → 轮2：按角色 md 的「Agent 应主动追问」硬显示
+    askPhase=2;
+    const qs=(ASK_FOLLOWUP||[]).slice(0,3);
+    let h='<b>再补 '+qs.length+' 个和您这边直接相关的小问题，答完我就把需求复述给您确认：</b><br>';
+    qs.forEach((q,i)=>h+=(i+1)+'. '+escapeHtml(q)+'<br>');
+    addAI(h); return;
+  }
+  let extra='\n\n【事实摘要（前端用 ../data.json 实算，唯一合法数字来源）】\n'+buildFacts();
+  if(awaitingConfirm){
+    extra+='\n\n【工作流状态】上一轮已给出"懂了，您想要的是……，对吗？"的人话确认句，现在等用户回应。'+
+           '请判定用户这句有没有引入新需求/反驳/纠正，并【必须】输出 decision 与 userIntent：'+
+           '没有新需求 → decision="confirmed"、userIntent="affirm" 且输出 views（≥3）；'+
+           '只要有任何新需求或反驳（"不是…是…""换成""改成""不要…""其实""先别画"等）→ '+
+           'decision="revise"、userIntent="modify"，给【更新后的】人话 confirm 句，views 必须是 []，不出图。'+
+           '不要用固定口令匹配用户的话，看语义。视图须可刷选联动（R26）、交互覆盖 Yi 七类≥3 类（R27），'+
+           '每张附 reasonCard（R 编号+出处、本图弱化/隐藏）。';
+  }else if(!confirmed && askPhase===2){
+    extra+='\n\n【工作流状态】两轮提问已完成（轮1 通用 3 问 + 轮2 角色专属追问 3 问），禁止再问任何问题。'+
+           '请直接用"懂了，您想要的是……，对吗？"这样的人话确认需求，写入 confirm，'+
+           '把两轮回答都吸收进去（含标的/时间/粒度、使用场景、专业程度），'+
+           '并把未提问的「专业程度」按角色默认值自然陈述（'+ROLE_DEFAULT_PRO[ROLE_KEY]+'）；'+
+           'views=[]、decision=""、userIntent=""；不要表格、不要规则编号、不要标题腔。';
+  }
+  history.push({role:"user",content:t+extra});
+  const loading=addBubble('<span class="spin"></span> Agent 正在按工作流：①识别→②任务抽象→③④编码/交互→⑥自查 …','ai',true);
+  try{
+    loading.remove();
+    await renderAgentReply(await callModel());
+  }catch(e){loading.remove();addAI('❌ 调用失败：'+e.message+'<br><span style="font-size:12px">（本轮未改动界面，R22 不编造）</span>');}
+}
+
+/* 模型调用统一入口：send() 与阶段⑥自查回环共用；返回模型文本并写入 history */
+async function callModel(){
+  const ep=(localStorage.getItem('vis_ep')||'https://api.deepseek.com/v1/chat/completions').replace(/\/+$/,'');
+  const md=localStorage.getItem('vis_md')||'deepseek-chat'; const key=localStorage.getItem('vis_key');
+  if(!key) throw new Error('请先点⚙️设置填 DeepSeek Key');
+  const url=ep.endsWith('/chat/completions')?ep:ep.replace(/\/v1$/,'')+'/v1/chat/completions';
+  const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
+    body:JSON.stringify({model:md,temperature:0.2,max_tokens:2400,messages:history})});
+  if(!r.ok){let m='HTTP '+r.status;const tx=await r.text().catch(()=>'');
+    try{const j=JSON.parse(tx);m+=' '+(j.error&&(j.error.message||j.error.code));}catch(e){m+=' '+tx.slice(0,120);}throw new Error(m);}
+  const j=await r.json();
+  if(!j.choices||!j.choices[0]) throw new Error('返回异常：'+JSON.stringify(j).slice(0,150));
+  const txt=j.choices[0].message.content;
+  history.push({role:"assistant",content:txt});
+  return txt;
+}
+function parseVis(txt){
+  const m=String(txt||'').match(/```vis\s*([\s\S]*?)```/i);
+  if(!m) return null;
+  try{ return JSON.parse(m[1]); }catch(e){ return null; }
+}
+
+/* ============================================================================
+   阶段⑥：自查未过 → 回到第③步重新生成 → 再次自查【无限循环直到全部通过】。
+   最终只输出通过自查的视图，绝不输出占位框/坏图/红色自查行。
+   ========================================================================== */
+/* ★阶段⑥集合级自查：本轮视图里必须存在【至少 1 组可联动视图】
+   （同语义组、组内 ≥2 张可框选图）。做不到就视为自查未通过，
+   回到第③步重新生成/补齐，绝不输出"没有任何联动"的视图集。 */
+/* ★集合级自查：用户指定"市场层面"时，检查 5 类覆盖并剔除范围外视图（R02/R05 的用户命令硬约束） */
+function scopeIssues(views){
+  if(!marketForced) return [];   // ★未明说市场层面时不做 5 类覆盖检查，角色默认视图说了算
+  const ordinary=(views||[]).filter(v=>!v._dateSpec);
+  const bad=ordinary.filter(v=>STOCK_ONLY.includes(v.view));
+  const got=MARKET_VIEWS.filter(k=>ordinary.some(v=>v.view===k));
+  const out=[];
+  if(bad.length) out.push('R02/R05 ⚠ 用户要求"市场层面视图"，却含个股专属视图：'+
+    bad.map(v=>v.view).join('、')+' → 回到第③步剔除');
+  if(got.length<MARKET_VIEWS.length)
+    out.push('R02/R05 ⚠ 市场层面视图仅 '+got.length+'/5 类（缺：'+
+      MARKET_VIEWS.filter(k=>!got.includes(k)).map(k=>MARKET_LABEL[k]).join('、')+'）→ 回到第③步补齐');
+  return out;
+}
+function linkIssues(views, checked){
+  const gs={};
+  (checked||checkAll(views)).forEach(e=>{
+    const g=groupOf(e.v);
+    if(g!=='cross'&&e.opt.brush&&(!e.problems||!e.problems.length)&&!isR22(e.opt))
+      gs[g]=(gs[g]||0)+1;
+  });
+  const okGroups=Object.keys(gs).filter(g=>gs[g]>=2);
+  if(!okGroups.length) return ['R26/R27 ⚠ 自查未发现任何可联动的视图组（需同组≥2张共享维度的可框选图）→ 回到第③步补齐'];
+  const lone=Object.keys(gs).filter(g=>gs[g]<2);
+  return lone.map(g=>'R26/R27 ⚠ 标题组 '+g+' 仅 1 张，无联动对象 → 回到第③步补齐');
+}
+function checkAll(views){
+  return views.map(v=>{
+    try{ const opt=interactionEnrich(buildOption(v),v); return {v,opt,problems:selfCheck(v,opt)}; }
+    catch(e){ return {v,opt:R22(v,'渲染异常 '+e.message),problems:['R22 ⚠ 渲染失败 → 不输出']}; }
+  });
+}
+/* 保障：最终视图集必须至少有 1 组【同组≥2 张可框选】的语义联动（R26）。
+   只补 needs 全满足、且确实带 brush 的真实视图，不拿 R22 占位框凑数。 */
+/* ============================================================================
+   ★联动对生成（用户指定做法）：把同一张可框选的图生成两次 ——
+     概览 = 只取部分数据（前 PAIR_TOPN 项），详情 = 全部数据。
+     两张同源、同字段、同维度，刷选联动有明确逻辑；排到最下方、理由卡互相标记。
+   ========================================================================== */
+/* 按日期分组：周桶取 ISO 周一、月桶取 YYYY-MM；同桶最后一个交易日为代表日 */
+function dateBucketKey(d,b){
+  if(b==='month') return d.slice(0,7);
+  const dt=new Date(d+'T00:00:00Z');
+  dt.setUTCDate(dt.getUTCDate()-((dt.getUTCDay()+6)%7));
+  return dt.toISOString().slice(0,10);
+}
+function dateSpecRows(D,sp){
+  const rows=sp.slot==='index'?((D.index&&D.index.rows)||[]):((D.stock&&D.stock.rows)||[]);
+  return rows.filter(r=>r&&r.date&&r[sp.field]!=null&&Number.isFinite(+r[sp.field]));
+}
+function dateGroupReps(rows,sp){
+  const last={}, members={};           // 桶 → 代表日索引；桶 → 该桶【全部】交易日索引
+  rows.forEach((r,i)=>{
+    const k=dateBucketKey(r.date,sp.bucket);
+    last[k]=i; (members[k]=members[k]||[]).push(i);
+  });
+  const keys=Object.keys(members);
+  const idx=keys.map(k=>last[k]).sort((a,b)=>a-b);
+  const repToBucket={}; keys.forEach(k=>{repToBucket[last[k]]=members[k];});  // ★一对多映射
+  return {idx,buckets:keys.length,repToBucket,members};
+}
+/* ★同一份日期轴、同一份真实数据画两次：概览=分组代表日，详情=逐日全量 */
+function drawDateSeries(D,v){
+  const sp=v._dateSpec, rows=dateSpecRows(D,sp);
+  if(rows.length<2) return R22(v,'日期数据不足');
+  const dates=rows.map(r=>r.date), vals=rows.map(r=>+r[sp.field]);
+  const {idx,buckets,repToBucket}=dateGroupReps(rows,sp);
+  const overview=sp.role==='overview';
+  const repSet=new Set(idx);
+  const data=overview ? vals.map((x,i)=>repSet.has(i)?x:null) : vals;   // 索引对齐，不破坏日期轴
+  const unit=sp.field==='volume'?'手':sp.field==='pct'?'%':sp.field==='amount'?'亿元':'点';
+  const isPct=sp.field==='pct';
+  return {title:ttl(v),
+    tooltip:{trigger:'axis',axisPointer:{type:'cross'},valueFormatter:x=>x==null?'—':(isPct?arrow(x)+'%':x+' '+unit)},
+    grid:{left:62,right:26,top:42,bottom:52},
+    xAxis:{type:'category',data:dates,name:'交易日',axisLabel:{fontSize:10}},
+    yAxis:{type:'value',name:sp.name+'('+unit+')',scale:true},
+    dataZoom:[{type:'inside'},{type:'slider',bottom:2}],   // R25 概览→细节
+    series:[{name:sp.name,type:'line',
+      data, showSymbol:overview, symbolSize:overview?10:6, smooth:!overview, connectNulls:false,
+      lineStyle:{width:overview?2:1.4},
+      itemStyle:{color:overview?'#2c5f8a':'#c0392b'},
+      areaStyle:overview?{color:'rgba(44,95,138,.10)'}:undefined,
+      markLine:isPct?{silent:true,symbol:'none',lineStyle:{type:'dashed',color:'#888'},data:[{yAxis:0,name:'涨跌分界'}]}:undefined}],
+    // ★概览的每个代表日 → 该桶全部交易日索引；供 bindDateLink 做一对多联动（非索引一一对应）
+    _linkMeta:{group:sp.group,role:sp.role,bucket:sp.bucket,repToBucket,
+      dates,n:dates.length}};
+}
+/* 造一组：概览 + 详情，两张都标 group / 标题 / 标题组 */
+function makeDateLinkPair(g){
+  const rows=dateSpecRows(DATA,g), {buckets}=dateGroupReps(rows,g);
+  const n=rows.length;
+  const fields={close:'收盘点位',volume:'成交量',amount:'成交额',pct:'涨跌幅'};
+  const unit=g.field==='volume'?'手':g.field==='pct'?'%':g.field==='amount'?'亿元':'点';
+  const bucketName=g.bucket==='week'?'按周':'按月';
+  const mk=role=>{
+    const title=(role==='overview'?'概览｜':'详情｜')+g.name+' · '+bucketName+'分组（'+
+      (role==='overview'?buckets+' 个代表日 / 共 '+n+' 日':'逐日全量 '+n+' 日')+'）';
+    const other=(role==='overview'?'详情｜':'概览｜')+g.name+' · '+bucketName+'分组';
+    return {view:'date_series', title, _dateSpec:{...g,role,group:g.id}, linkRole:role,
+      titleGroup:'组 '+g.id,
+      reasonCard:{chartType:role==='overview'?'概览图（按日期分组）':'详情图（逐日全量）',
+        encoding:['横轴←交易日（'+n+' 日，两图索引一致）','纵轴←'+(fields[g.field]||g.field)+'（'+unit+'）',
+                 role==='overview'?'点←每个'+(g.bucket==='week'?'周':'月')+'桶的最后一个交易日（'+buckets+' 个代表日）':'线←逐日全部取值'],
+        interaction:'🔗 标题组 组 '+g.id+'：'+(
+          role==='overview'
+            ? '直接点本图的蓝色代表点（或工具箱框选）→ 详情图放大并高亮该'+(g.bucket==='week'?'周':'月')+'桶的全部交易日（1 点→多条，非一一对应）'
+            : '接收概览图的点击/框选 → 放大到对应'+(g.bucket==='week'?'周':'月')+'桶、淡蓝区段框出整桶并高亮全部交易日（一对多）')+
+          '，与「'+other+'」联动（R26）；另有缩放/还原/数据视图/tooltip',
+        why:'R25 先概览后过滤到细节、R26 至少一组刷选联动、R29 精确值',
+        hides:role==='overview'?('隐藏了非代表日的逐日波动，完整序列见详情图；不构成因果推断（相关≠因果）'):
+          '逐日噪声较多，需配合概览图定位；不构成因果推断（相关≠因果）'}};
+  };
+  return [mk('overview'),mk('detail')];
+}
+function makeLinkPair(base){
+  const key=base.view;
+  const reg=VIEW_REGISTRY[key];
+  // 先按白名单归一 source（模型可能给旧字段名 DATA.fundFlow），确保标题里的项数是真值
+  const raw=(base.source&&base.source!=='auto')?base.source:(reg&&reg.src)||'';
+  const src=normalizeSpec({source:raw}).source||reg.src||'';
+  const pool=src.includes('flow')?((DATA&&DATA.flow)||[]):((DATA&&DATA.industries)||[]);
+  const all=pool.length;                 // ★真实条数，不留 47 那种写死兜底
+  const label=DEFAULT_TITLES[key]||key;
+  const n=Math.max(2,Math.min(PAIR_TOPN,Math.ceil(all*0.5)));  // 部分数据≈半数，概览/详情差异可见
+  const common={view:key,source:src,linkPair:key,yField:base.yField};
+  const mk=(role,topN,title,sub,inter,hides)=>({...common,linkRole:role,topN,title,
+    reasonCard:{chartType:role==='overview'?'概览图':'详情图',
+      encoding:[(src.includes('flow')?'长度←净流入(亿元)':'长度←涨跌幅(%)')+'，共同零基线(R06/R17)'],
+      interaction:inter, hides}});
+  return [
+    mk('overview',n,'概览｜'+label+'（前 '+n+' 项）',
+       '部分数据：按数值排序取前 '+n+' 项，供快速定位；与下方详情图框选同步',
+       '🔗 与下方《详情｜'+label+'（全量 '+all+' 项）》组成联动对：在此框选，详情同步高亮（R26）',
+       '隐藏了其余 '+(all-n)+' 项，完整明细见下方详情图'),
+    mk('detail',0,'详情｜'+label+'（全量 '+all+' 项）',
+       '全部数据：'+all+' 项完整排序，零基线未截断（R17/R22 上下文完整）',
+       '🔗 与上方《概览｜'+label+'（前 '+n+' 项）》组成联动对：概览框选时本图同步高亮（R26）',
+       '项数多，单条可读性弱于概览图，故两张并置')
+  ];
+}
+/* ★每次挑选日期相关数据 → 按日期分组 → 概览/详情两图 → 联动。
+   DATE_LINK_GROUPS 有几项就有几个【标题组】；幂等，重复调用不会叠加。 */
+function ensureLinkGroup(views){
+  const ordinary=views.filter(v=>!v._dateSpec&&!v.linkPair&&
+    !(marketForced&&STOCK_ONLY.includes(v.view)));   // ★只在市场层面模式下剔个股
+  let base;
+  if(marketForced){
+    // 用户明说市场层面 → 强制 5 类覆盖（2.6 修跑题的修复，但收窄为按命令触发）
+    const market=ordinary.filter(v=>MARKET_VIEWS.includes(v.view));
+    MARKET_VIEWS.forEach(k=>{
+      if(!market.some(v=>v.view===k) && VIEW_REGISTRY[k] && VIEW_REGISTRY[k].needs.every(slotOK))
+        market.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null});
+    });
+    base=market.concat(ordinary.filter(v=>!MARKET_VIEWS.includes(v.view)).slice(0,Math.max(0,5-market.length)));
+  }else{
+    // 未指定层面 → 按【角色 md 的默认视图倾向】补齐，四角色视图集因此不同
+    base=ordinary.slice();
+    (ROLE_OBJ.views||[]).forEach(k=>{
+      if(!base.some(v=>v.view===k) && VIEW_REGISTRY[k] && VIEW_REGISTRY[k].needs.every(slotOK))
+        base.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null});
+    });
+    base=base.slice(0,5);
+  }
+  const existing=views.filter(v=>v._dateSpec);
+  const have=new Set(existing.map(v=>v._dateSpec.group));
+  const out=base.concat(existing); // 联动对排最下方
+  for(const g of DATE_LINK_GROUPS){
+    if(have.has(g.id)) continue;
+    if(dateSpecRows(DATA,g).length<2) continue;      // 数据不足不硬造
+    out.push(...makeDateLinkPair(g));
+  }
+  if(out.length<3){                                  // ≥3 视图，只用已验证能画的真实视图补齐
+    for(const c of knownGoodViews()){
+      if(out.length>=3)break;
+      if(!out.some(x=>x.view===c.view)) out.push(c);
+    }
+  }
+  return out;
+}
+
+/* ============================================================================
+   阶段⑥：自查不通过 → 无限循环「回到第③步重新生成 → 再次自查」直到全部通过。
+   绝不输出未通过的视图、绝不输出 R22 占位框、绝不出现红色自查行。
+   为保证循环必然收敛：每轮把仍未通过的视图自动替换为注册表中【已验证自查通过】的真实视图
+   （沿用角色卡建议视图优先），模型重新生成的结果同样要过这道闸。
+   ========================================================================== */
+function knownGoodViews(){
+  const out=[];
+  for(const k of ROLE_OBJ.views.concat(Object.keys(VIEW_REGISTRY))){
+    if(out.some(x=>x.view===k)) continue;
+    const cand={view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null};
+    try{ const o=interactionEnrich(buildOption(cand));
+      if(!isR22(o)&&!selfCheck(cand,o).length) out.push(cand); }catch(e){}
+  }
+  return out;
+}
+/* 把一组视图里"自查未通过"的逐个换成已知通过的；返回至少含 1 组语义联动的新视图集 */
+function repairViews(views){
+  const good=knownGoodViews();
+  const checked=checkAll(views);
+  const used=new Set(checked.filter(e=>!e.problems.length&&!isR22(e.opt)).map(e=>e.v.view));
+  const fixed=checked.map(e=>{
+    if(!e.problems.length&&!isR22(e.opt)) return e.v;
+    const rep=good.find(g=>!used.has(g.view));
+    const pick=rep||good[0]||e.v;
+    used.add(pick.view);
+    return pick;
+  });
+  return ensureLinkGroup(fixed);
+}
+async function generateChecked(views){
+  let cur=ensureLinkGroup(views.slice());
+  let round=0;
+  while(true){                                   // ★无固定轮数上限：直到全部通过才出图
+    const checked=checkAll(cur);
+    const bad=checked.filter(c=>c.problems.length||isR22(c.opt));
+    const lk=linkIssues(cur,checked), sc=scopeIssues(cur);
+    if(!bad.length&&!lk.length&&!sc.length){ renderViews(cur,false,checked); return checked.length; }
+    round++;
+    const allHits=bad.map(c=>'视图 '+(c.v.view||c.v.type||'?')+'：'+c.problems.join('；'))
+      .concat(lk).concat(sc);
+    const feedback='【阶段⑥自查未通过 → 回到第③步重新生成（第 '+round+' 轮，直到全部通过）】\n'+
+      allHits.map((x,i)=>(i+1)+'. '+x).join('\n')+
+      '\n请重新输出一个 ```vis 代码块：只修正/替换上述未通过的视图，输出 views（≥3），'+
+      'source 与 yField 只能用 SYSTEM 白名单值（或省略让前端用默认），标题禁情绪词，'+
+      '相关类视图在 reasonCard.hides 写「相关≠因果」；★视图必须全部是【市场层面】，'+
+      '覆盖 5 类：行业矩形树图、指数与成交额走势、涨跌家数分布、资金流向、板块轮动，'+
+      '禁止个股K线/个股回撤/个股收益分布等专属视图；★必须包含至少 1 组共享维度的可框选视图'+
+      '（如两张共享交易日轴的时间序列，或两张共享行业维度的行业图），保证刷选联动可见。'+
+      '不要输出 say/ask/decision/userIntent/confirm，'+
+      '不要输出事实数字，数字只能引用事实摘要。其余未出问题的视图可原样保留。';
+    history.push({role:'user',content:feedback});
+    addAI('<span style="font-size:12px;color:#666">⑥ 自查命中 '+(bad.length+lk.length+sc.length)+
+      ' 处（含联动组与市场层面范围检查），回到第③步重新生成并再次自查（第 '+round+' 轮，直到全部通过才出图）…</span>');
+    let txt=null;
+    try{ txt=await callModel(); }catch(e){
+      // 模型不可用：用已验证通过的真实视图重建，仍需再次自查
+      cur=repairViews(knownGoodViews().slice(0,Math.max(3,cur.length)));
+      continue;
+    }
+    const spec=parseVis(txt);
+    const next=(spec&&spec.views&&spec.views.length)
+      ? ensureLinkGroup(spec.views.slice()) : cur;
+    // ★每轮都把坏图换成已知通过的图，保证下一轮必然更接近"全部通过"
+    cur=repairViews(next);
+    // 极端保护：若模型连续给出完全相同的坏集，直接用全量已验证视图重建（仍会再自查）
+    if(round>0 && round%20===0) cur=repairViews(knownGoodViews().slice(0,Math.max(4,cur.length)));
+  }
+}
+async function renderAgentReply(txt){
+  const m=txt.match(/```vis\s*([\s\S]*?)```/i);
+  const say=txt.replace(/```vis[\s\S]*?```/i,'').trim(); if(say) addAI(escapeHtml(say));
+  if(!m){addAI('（本轮未产出视图）');return;}
+  let spec; try{spec=JSON.parse(m[1]);}catch(e){addAI('⚠️ 模型 JSON 解析失败（R28 评估鸿沟，已记录）：<pre>'+escapeHtml(m[1].slice(0,300))+'</pre>');return;}
+
+  /* ★反驳优先硬闸门：只要用户引入了新需求/反驳，就重新给需求确认，不出图。
+     覆盖"等待确认阶段"与"出图后继续反驳"（7步1回环第⑦步）。 */
+  const STRONG_REBUT=/不是[^，。]{0,14}是|而不是|换成|改成|改为|调整为|还是用|更想|先别|我改|再改|换成/;
+  const WEAK_REBUT=/不要改|不用改|别改|不改了|没别的|没有别的|就按|就这样|按这个/;
+  const looksLikeRebut = STRONG_REBUT.test(lastUserText) && !WEAK_REBUT.test(lastUserText);
+  const inRebutPhase = awaitingConfirm || confirmed;   // 只有已给过确认句/已出图，才轮得到"反驳重确认"
+  const modify = inRebutPhase && (spec.decision==='revise' || spec.userIntent==='modify' ||
+                 (spec.confirm && String(spec.confirm).trim()) || looksLikeRebut);
+  if(modify){
+    confirmed=false; awaitingConfirm=true; askedOnce=true;   // 回到确认阶段，且不再追问
+    const line = (spec.confirm && String(spec.confirm).trim()) || spec.say ||
+      '明白，我把方案按您说的改一下：您看这样理解对吗？';
+    addAI(escapeHtml(line)+
+      '<br><span style="font-size:12px;color:#666">如果没问题，回一句就行；还想改也直接说，我改到您点头再出图（R04 确认前不画）。</span>');
+    return;
+  }
+
+  if(!confirmed){
+    /* ③ 对话流程第④步「Agent 确认请求」：用户回答后，用人话复述需求请其点头。
+       这里不再显示提问，也不出图（R04）。 */
+    if(!awaitingConfirm){
+      const line=(spec.confirm&&String(spec.confirm).trim())||spec.say||
+        '懂了，您想要的是按刚才说的数据范围和场景来看，对吗？';
+      awaitingConfirm=true;
+      addAI(escapeHtml(line)+
+        '<br><span style="font-size:12px;color:#666">如果没问题，回一句就行；还想改也直接说，我改到您点头再出图（R04 确认前不画）。</span>');
+      return;
+    }
+    // ④ 只有用户点头（decision=confirmed 且未判为 modify）才放行生成
+    if(spec.decision==='confirmed'){ confirmed=true; awaitingConfirm=false; }
+    else{
+      // ③ 删掉"漏字段但带 views 就放行"的兜底：不出图，只用人话等一句确认
+      if(awaitingConfirm){ addAI(escapeHtml(spec.say||'您是认可这个方案，还是想再改改？直接说就行，我等您点头再出图。')); return; }
+      addAI('⏸ 还没确认需求，按 R04 不出图。'); return;
+    }
+  }
+  if(!spec.views||!spec.views.length){addAI(escapeHtml(spec.say||'（无视图）'));return;}
+  // ④ 至少 3 个视图：只补已满足 needs 的真实视图，不拿 R22 占位框凑数，保证≥3 个可联动视图
+  let views=spec.views.slice();
+  if(views.length<3){
+    for(const k of ROLE_OBJ.views.concat(Object.keys(VIEW_REGISTRY))){ if(views.length>=3)break;
+      if(!views.some(x=>(x.view||'')===k) && VIEW_REGISTRY[k] && VIEW_REGISTRY[k].needs.every(slotOK))
+        views.push({view:k,title:DEFAULT_TITLES[k],source:'auto',reasonCard:null}); }
+  }
+  const typeMap={treemap:'industry_treemap',bar:'industry_bar',pie:'breadth_pie',
+                 scatter:'scatter_vol_chg',line:'index_line',candlestick:'candlestick_volume'};
+  const finalViews=ensureLinkGroup(views.map(v=>({...v,view:v.view||typeMap[v.type]})));
+  // ★阶段⑥：先自查 → 未过则回第③步重生成再自查 → 只输出通过自查的图
+  await generateChecked(finalViews);
+}
+
+/* 对外接口：下一轮 4 个角色页可 window.StockVis / window.rulesLoader 复用本引擎；
+   SKILL.md 三节所述「rules-loader.js 运行时读取解析」在本模板内由 rulesLoader 等价实现。 */
+window.rulesLoader={parse:parseRulesMarkdown,load:loadRules,all:()=>RULES,from:()=>RULES_FROM};
+window.StockVis={ROLES:KIT,VIEW_REGISTRY,DEFAULT_TITLES,CHK_KEYWORDS,exportChat,chatLog:()=>chatLog.slice(),
+  views:()=>viewSnapshots.slice(),
+  views:()=>viewSnapshots.slice(),
+  config:()=>({version:VERSION,modified:MODIFIED_AT,from:CFG_FROM,roleFile:CFG_ROLE_FILE,
+    roleKey:ROLE_KEY,ask1:ASK_BANK.slice(),ask2:ASK_FOLLOWUP.slice(),views:(ROLE_OBJ.views||[]).slice(),
+    linkGroups:DATE_LINK_GROUPS.slice(),titles:{...TITLE_PREFIX},marketForced}),
+  buildOption,normalizeSpec,selfCheck,isR22,checkAll,generateChecked,ensureLinkGroup,callModel,parseVis,
+  LINK_GROUP,LINK_NOTE,CHART_NOTE,linkIssues,
+  makeSystem,buildFacts,renderViews,
+  interactionEnrich,interactionTags,ruleRefs,
+  state:()=>({started,askedOnce,awaitingConfirm,confirmed,lastUserText}),
+  DATA:()=>DATA,RULES:()=>RULES};
+window.addEventListener('resize',()=>chartInstances.forEach(c=>c.resize()));
+</script>
+</body>
+</html>
