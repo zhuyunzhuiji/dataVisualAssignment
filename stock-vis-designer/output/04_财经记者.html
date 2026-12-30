@@ -150,6 +150,7 @@
   #chat{max-width:960px;margin:0 auto;padding:16px 14px 120px}
   .msg{margin:12px 0;display:flex}.msg.user{justify-content:flex-end}.msg.ai{justify-content:flex-start}
   .bubble{max-width:88%;padding:10px 13px;border-radius:10px;line-height:1.7;font-size:14px;white-space:pre-wrap;word-break:break-word}
+.bubble{overflow-wrap:anywhere} .bubble pre{display:none}   /* 2.25 容错：不显示内部调试片段 */
   .msg.user .bubble{background:var(--accent);color:#fff;border-bottom-right-radius:2px}
   .msg.ai .bubble{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:2px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
   .chartwrap{max-width:88%;margin:8px 0}
@@ -2304,11 +2305,38 @@ async function generateChecked(views){
     if(round>0 && round%20===0) cur=repairViews(knownGoodViews().slice(0,Math.max(4,cur.length)));
   }
 }
+/* ★2.25 容错：模型偶尔只回裸 JSON、或 ```vis 块被截断，
+   不把内部调试片段/规则编号摊到对话框；尽量救回结构化字段，救不回就只显示人话。 */
+function unescJSON(s){
+  return String(s||'').replace(/\\n/g,'\n').replace(/\\"/g,'"')
+    .replace(/\\\\/g,'\\').replace(/&quot;/g,'"').replace(/&amp;/g,'&');
+}
+function salvageSpec(txt){
+  const t=String(txt||'');
+  let m=t.match(/```vis\s*([\s\S]*?)```/i);
+  if(m){ try{ return JSON.parse(m[1]); }catch(e){} }
+  // 闭合块解析失败 / 根本没有块：尝试从第一个 {" 起做完整或截断补全解析
+  const i=t.indexOf('{"');
+  if(i>=0){
+    let c=t.slice(i).replace(/```[\s\S]*$/,'').trim();
+    for(const cand of [c, c.replace(/,\s*"[^"]*"?\s*:?\s*"?[^"]*$/,''),
+                       c.replace(/,\s*"[^"]*$/,'')+'}' ]){
+      if(!cand.trim()) continue;
+      try{ const o=JSON.parse(cand); if(o&&typeof o==='object') return o; }catch(e){}
+      try{ const o=JSON.parse(cand+'}'); if(o&&typeof o==='object') return o; }catch(e){}
+    }
+  }
+  // 实在解析不出：只把 say 字段里的人话救出来，绝不显示原始 JSON
+  const sm=t.match(/"say"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  const say=sm?unescJSON(sm[1]):'';
+  return {say:say,decision:'',userIntent:'',confirm:'',views:[],_salvaged:true};
+}
 async function renderAgentReply(txt){
-  const m=txt.match(/```vis\s*([\s\S]*?)```/i);
-  const say=txt.replace(/```vis[\s\S]*?```/i,'').trim(); if(say) addAI(escapeHtml(say));
-  if(!m){addAI('（本轮未产出视图）');return;}
-  let spec; try{spec=JSON.parse(m[1]);}catch(e){addAI('⚠️ 模型 JSON 解析失败（R28 评估鸿沟，已记录）：<pre>'+escapeHtml(m[1].slice(0,300))+'</pre>');return;}
+  const spec=salvageSpec(txt);
+  // ★2.25：不在对话里显示原始 JSON、<pre> 调试块或内部规则编号
+  let free=String(txt||'').replace(/```vis[\s\S]*$/i,'').replace(/```vis[\s\S]*?```/i,'').trim();
+  if(free && !free.startsWith('{') && !/^[{[]/.test(free) && !/"say"\s*:/.test(free) && !free.includes('```'))
+    addAI(escapeHtml(free));
 
   /* ★反驳优先硬闸门：只要用户引入了新需求/反驳，就重新给需求确认，不出图。
      覆盖"等待确认阶段"与"出图后继续反驳"（7步1回环第⑦步）。 */
