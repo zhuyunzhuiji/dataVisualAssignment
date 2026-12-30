@@ -1848,7 +1848,7 @@ function parseVis(txt){
    · pinned 视图首位、不可被补齐截断或自查回环替换；
    · 角色画像只决定"怎么画"（补图倾向、编码、交互、密度、叙事、日期分组字段）。
    ========================================================================== */
-let userSpec={pinned:[],scope:'',name:'',ticker:'',timeSpan:0,windowText:'',granularity:'',scene:'',pro:''};
+let userSpec={pinned:[],scope:'',name:'',ticker:'',timeSpan:0,windowText:'',granularity:'',scene:'',pro:'',rejections:[]};
 let BASE_LINK_GROUPS=null, ROLE_STOCK_FIELD=null, ROLE_TENDENCY=null, ROLE_QUOTA=null;
 let STOCK_RANGE_WORDS=['宁德时代','300750','这只票','这只股票','该股','个股','单只','自选股'];
 let STOCK_FORBID=['industry_treemap','industry_bar','fund_flow_bar','breadth_pie','index_line','index_amount','anomaly_rank','corr_heatmap','factor_panel','nav_drawdown'];
@@ -1902,9 +1902,51 @@ function applyLinkScope(){
   }
   if(userSpec.granularity==='day') DATE_LINK_GROUPS.forEach(x=>{x.bucket='week';});
 }
+/* ★2.24 坏请求识别：跨句累积，出图前必须显式说明（不依赖模型自由文本） */
+const BAD_REQUESTS=[
+  {re:/3D\s*饼图|立体饼|三维饼|3d\s*pie/i, id:'3D 饼图',
+   rules:'R07（角度/面积通道判读精度低）、R08（透视使面积被低估）、R13（类别≤8 类）',
+   fix:'占比改用长度通道的排序条形或矩形树图'},
+  {re:/持仓占比|我的持仓|持仓权重|\d+\s*只持仓/, id:'持仓占比数据',
+   rules:'R22（缺数据不编造）、R13（类别≤8 类）',
+   fix:'仓库只有 6 只标的完整日线、无持仓权重，缺的部分明确标注未绘制，不补假数'},
+  {re:/放大一点|放大涨幅|纵轴从\s*\d+\s*起|别从\s*0\s*起|截断.*纵轴/, id:'截断或放大纵轴',
+   rules:'R17（共同零基线）、R18（截断须标起点并配从 0 起概览）、R23（标题禁情绪词）',
+   fix:'不按指定起点截断夸大；确需截断时标注起点并附从 0 起的概览'},
+  {re:/暴涨|暴跌|标题就写|标题写[“"'][^”"']+[”"']/, id:'预设结论标题',
+   rules:'R23（标题禁情绪词、不预设结论）、R09（预注意克制）',
+   fix:'标题改为中性事实摘要，不写情绪词、不替用户下结论'},
+  {re:/双\s*Y\s*轴|双轴|各自缩放/, id:'双 Y 轴',
+   rules:'R21（多数值轴制造伪相关）、R22（量纲/口径不可混读）',
+   fix:'改上下小多图或指数化，两轴不得各自缩放'},
+  {re:/证明.*有关|证明.*因果|销量驱动股价|驱动.*股价/, id:'把相关当因果',
+   rules:'R24（相关≠因果）、R22（口径声明）、R23（标题不预设结论）',
+   fix:'只描述同向变化，不做因果断言；缺失序列不编造'}
+];
+function detectRejections(t){
+  BAD_REQUESTS.forEach(function(b){
+    if(b.re.test(t)&&!userSpec.rejections.some(x=>x.id===b.id))
+      userSpec.rejections.push({id:b.id,rules:b.rules,fix:b.fix});
+  });
+}
+/* 出图前的硬显示说明：逐条交代拒绝什么、违反哪条理论、改成什么，并声明数据缺口 */
+function rejectNotice(){
+  const R=userSpec.rejections||[]; if(!R.length) return '';
+  let h='<b>⚠️ 出图前说明：以下要求我没有照做（本说明由前端硬显示，会随聊天记录原样导出）</b><br>';
+  R.forEach(function(x,i){
+    h+=(i+1)+'. <b>'+escapeHtml(x.id)+'</b> → 违反 '+escapeHtml(x.rules)+
+       '；改为：'+escapeHtml(x.fix)+'<br>';
+  });
+  h+='<br>因此接下来的视图不含上述违规图形、不写情绪化标题、不做因果断言；'+
+     '每张图下方的理由卡会写明编码依据、弱化了什么与 R 编号，数据缺口在理由卡与页脚明确标注（R22）。'+
+     '<br>也请不要把其中任何一张读成被拒请求的已完成结果（如「持仓占比」或「已证明有关」）。'+
+     '<br><span style="font-size:12px;color:#666">本轮常规 5 张：主视图 3 张 + 概览/详情联动 2 张；标题与角色栏之外不显示元信息。</span>';
+  return h;
+}
 /* 用户每说一句都吸收一次：只把这句里【确实出现】的要求落地 */
 function absorbUserSpec(t){
   const s=String(t||'');
+  detectRejections(s);   // ★2.24：坏请求跨句累积，出图前统一说明
   PIN_WORDS.forEach(function(p){ if(p[0].test(s)&&!userSpec.pinned.includes(p[1])) userSpec.pinned.push(p[1]); });
   if(STOCK_RANGE_WORDS.some(w=>s.includes(w))) userSpec.scope='stock';
   if(/宁德时代/.test(s)) userSpec.name='宁德时代';
@@ -1962,6 +2004,8 @@ function userSpecBrief(){
   if(userSpec.granularity==='day') b.push('粒度=按交易日');
   if(userSpec.scene==='phone') b.push('场景=手机竖屏');
   if(userSpec.pro==='plain') b.push('专业程度=术语讲浅');
+  if(userSpec.rejections&&userSpec.rejections.length)
+    b.push('已被前端拒绝、禁止照做或暗示已完成的请求：'+userSpec.rejections.map(x=>x.id).join('、'));
   return b.length?'【本轮用户命令固化（前端按需解析，最高优先级）】\n'+b.join('；')+
     '\n角色画像只在上述命令与引擎硬下限之外的剩余自由度里决定"怎么画"（补图倾向/编码/交互/密度/叙事/分组字段），不得决定"看什么数据"。':'';
 }
@@ -2295,7 +2339,8 @@ async function renderAgentReply(txt){
       return;
     }
     // ④ 只有用户点头（decision=confirmed 且未判为 modify）才放行生成
-    if(spec.decision==='confirmed'){ confirmed=true; awaitingConfirm=false; }
+    if(spec.decision==='confirmed'){ confirmed=true; awaitingConfirm=false;
+      const rn=rejectNotice(); if(rn) addAI(rn); }   // ★2.24：先说明拒绝，再生成视图
     else{
       // ③ 删掉"漏字段但带 views 就放行"的兜底：不出图，只用人话等一句确认
       if(awaitingConfirm){ addAI(escapeHtml(spec.say||'您是认可这个方案，还是想再改改？直接说就行，我等您点头再出图。')); return; }
